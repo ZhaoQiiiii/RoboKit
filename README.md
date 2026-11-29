@@ -2,7 +2,7 @@
 
 RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 Web 编辑器；
 `tools/GsplatRender` 和 `tools/LidarRender` 是两个传感器渲染工具，共用
-`robokit:latest` 镜像和同一个 `robokit` 容器。
+`robokit:latest` 镜像，由 `scripts/run.sh` 分发到 `scripts/runtime/` 下的独立启动脚本。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
@@ -15,7 +15,8 @@ RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 W
 | `tools/LidarRender/` | 激光雷达仿真：PCD/点云 PLY → 扫描点云（TCP + ROS bridge） |
 | `tools/RerunBridge/` | 可选：把 Gsplat/Lidar 的 ROS 图像与点云转发到 Rerun |
 | `scripts/build.sh` | 构建统一镜像 `robokit:latest` |
-| `scripts/run.sh` | 启动统一容器 `robokit`（`gsplat` / `lidar` / `both`） |
+| `scripts/run.sh` | 调度总脚本：解析参数并调用 `scripts/runtime/*.sh` |
+| `scripts/runtime/` | 各工具的独立启动脚本：`gsplat.sh` / `lidar.sh` / `rerun_bridge.sh` / `3d_toolbox.sh` |
 | `docker/` | Dockerfile 与 dispatcher entrypoint |
 | `tools/3D-Toolbox/scenes/` | Web 编辑器场景数据桶（gitignore，仅保留 `.gitkeep`） |
 | `logs/` | 运行日志（gitignore） |
@@ -31,26 +32,41 @@ bash scripts/run.sh --ply /path/to/scene.ply --pcd /path/to/scene.pcd
 
 - `--ply`：3DGS 场景，给 GsplatRender；
 - `--pcd`：激光地图，给 LidarRender，接受 `.pcd` 或点云 `.ply`（启动时转成 binary PCD）；
-- 至少给一个；只给一个时只启动对应工具；两个都给时在同一容器内并行运行；
-- 默认容器名 `robokit`，前台运行；加 `-d` 后台运行，`docker logs -f robokit` 查看日志；
+- 至少给一个；只给一个时只启动对应工具；
+- 每个工具各起一个容器：`<name>-gsplat`、`<name>-lidar`，默认 `name=robokit`；
+- 默认前台运行，任一容器退出时清理其余容器；加 `-d` 后台运行，`docker logs -f <容器名>`
+  查看日志；日志文件仍分别写到 `gsplat_renderer.log`、`lidar_render.log`；
+- `--toolbox` 可同时启动 3D Toolbox（需要先 `bun install`）；
 - 需要外部 ROS master 与 odom 源；ZeroAgent 主链路由仓库根目录的 `scripts/run.sh` 负责启动它们并调用本目录的脚本。
 
 ### Rerun 可视化（可选）
 
-`tools/RerunBridge` 在同一个容器里额外启动一个 Python 3.10 的 Rerun sink 和一个
-Python 3.8 的 ROS tee，把渲染结果实时转发到 Rerun：
+`tools/RerunBridge` 由 `scripts/runtime/rerun_bridge.sh` 在独立容器里启动一个 Python 3.10
+的 Rerun sink 和一个 Python 3.8 的 ROS tee，把渲染结果实时转发到 Rerun：
 
 ```bash
-bash scripts/run.sh --ply /path/to/scene.ply --pcd /path/to/scene.pcd --rerun
+# 只启动 bridge（内置 example profile）
+bash scripts/run.sh --rerun-config example
+# 同时启动 renderer
+bash scripts/run.sh --ply /path/to/scene.ply --pcd /path/to/scene.pcd \
+  --rerun-config example
 ```
 
-- 默认连接 `rerun+http://127.0.0.1:9877/proxy`，application id 为 `robokit`，在 viewer
-  里是一条独立 recording（与 DiMOS 主 recording 分开，可在 recordings 列表切换）；
-- 实体路径：`/robokit/gsplat/color`、`/robokit/gsplat/depth`、`/robokit/lidar/cloud`；
-- 默认只转发彩色图（`/gsplat_render/camera0/color/image/compressed`，最高 15 Hz）和
-  点云（`--rerun-cloud-topic`，默认取 `--lidar-local-topic`，5 Hz、最多 2 万点）；
-  深度默认关闭，用 `--rerun-depth-topic` 打开并配合 `--rerun-image-topic` 调整；
-- standalone 使用：先启动自己的 Rerun viewer，再给 `--rerun` 或 `--rerun-url`；
+- 话题配置使用 `version` + `rerun` + `ros` + `streams`；完整字段、8 种流类型见
+  `tools/RerunBridge/README.md`；旧平铺配置和环境变量仍支持 `topic@实体路径`；
+- `--rerun-config` 接受内置名称（`example`）或宿主任意 YAML 路径；显式 `--rerun-*`
+  参数仍可逐项覆盖；`scripts/run_sim.sh` 直接传 `configs/rerun/<robot>.yaml`；
+- 内置模板是 `tools/RerunBridge/config/example.yaml`；ZeroAgent 的 `drone` /
+  `quadruped` profile 在仓库根 `configs/rerun/`，不再放在 RoboKit 子模块里；
+- 有配置时默认 `app=rerun-bridge`、`entity_prefix=/world`、`world_root=/world`；
+  连接 `rerun+http://127.0.0.1:9876/proxy`，可用 `--rerun-url` / `--rerun-serve` 改；
+- 不传配置时保留旧默认：`ZeroAgent`、`/world/robokit`、9877，只转发彩色图
+  （`/gsplat_render/camera0/color/image/compressed`）和默认点云
+  `/super/sim/cloud_registered`；深度和 odom 默认关闭；直接启动用
+  `bash scripts/runtime/rerun_bridge.sh`（不带 `--config`）；
+- 实体路径：图像在 `<entity>/perception/camera/{color,depth}`，相机 Pinhole 在
+  `<entity>/perception/camera`；点云/路径/Marker 按 `streams[].entity` 指定；
+- standalone 使用：先启动自己的 Rerun viewer，再给 `--rerun-config` 或 `--rerun-url`；
   需要 RoboKit 自己起 gRPC server 时用 `--rerun-serve --rerun-port 9880`，然后用
   `rerun rerun+http://127.0.0.1:9880/proxy` 连接；
 - 布局修改：viewer 里调好的布局由 `--persist-state` 跨运行保留；要固定或共享时用
@@ -59,7 +75,7 @@ bash scripts/run.sh --ply /path/to/scene.ply --pcd /path/to/scene.pcd --rerun
 - 版本约定：镜像内固定 `rerun-sdk==0.32.0`（独立 venv，不影响 gsplat 的 numpy 1.x），
   viewer/server 需要用同版本；
 - bridge 需要 ROS master 已启动；tee 会在 master 不可达时每 2 秒重试，sink 在 Rerun
-  server 不可达时也会持续重试。`--rerun` 默认关闭，不影响四旋翼链路。
+  server 不可达时也会持续重试。Rerun bridge 默认关闭，不影响四旋翼链路。
 
 ### 三维编辑器
 
@@ -119,12 +135,21 @@ tools/3D-Toolbox/scenes/<scene>/
 - 3DGS PLY 也能转换，但只取高斯中心点、`intensity=0`，不是真正的表面地图；优先使用
   专用 PCD 或点云 PLY。
 
-### 统一容器
+### 启动脚本拆分
 
-`scripts/run.sh` 通过 dispatcher 选择 `gsplat` / `lidar` / `both`；`both` 会在同一容器内
-并行启动两个工具，日志分别写到 `/logs/gsplat_renderer.log`、`/logs/lidar_render.log`。
-宿主 `tools/*/runtime`、`tools/*/config` 与 `docker/entrypoint.sh` 会挂载进容器；修改这些
-文件后重启容器即可生效，不需要重新构建镜像。
+`scripts/run.sh` 只做参数解析与调度，实际启动逻辑在 `scripts/runtime/`：
+
+| 脚本 | 作用 |
+|---|---|
+| `runtime/gsplat.sh` | 启动 GsplatRender 容器（`<name>-gsplat`） |
+| `runtime/lidar.sh` | 启动 LidarRender 容器（`<name>-lidar`） |
+| `runtime/rerun_bridge.sh` | 启动 Rerun bridge 容器（`<name>-rerun`，读取 `ROBOKIT_RERUN_*`） |
+| `runtime/3d_toolbox.sh` | 在宿主机启动 3D Toolbox（`bun run dev`） |
+| `runtime/common.sh` | 公共函数（镜像检查、DISPLAY/ROS 环境、日志挂载） |
+
+每个脚本都可以单独运行；`run.sh --detach` 会把它们分别放到后台。宿主 `tools/*/runtime`、
+`tools/*/config` 与 `docker/entrypoint.sh` 仍会挂载进容器，修改后重启容器即可生效，不需要
+重新构建镜像。
 
 ## 镜像构建
 
@@ -172,7 +197,8 @@ tools/3D-Toolbox/
 
 tools/GsplatRender/   # 相机渲染 + ROS bridge
 tools/LidarRender/    # 雷达渲染 + ROS bridge
-scripts/              # build.sh / run.sh
+scripts/              # build.sh / run.sh（调度）
+scripts/runtime/      # gsplat.sh / lidar.sh / rerun_bridge.sh / 3d_toolbox.sh
 docker/               # Dockerfile / entrypoint.sh
 logs/                 # 运行日志
 ```
