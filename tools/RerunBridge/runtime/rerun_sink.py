@@ -2,7 +2,7 @@
 
 import argparse
 from collections import deque
-import os
+import json
 import socket
 import sys
 import threading
@@ -14,13 +14,15 @@ import numpy as np
 from frame_protocol import recv_frame
 from pointcloud import cloud_colors
 
-DEFAULT_ENTITY_PREFIX = "/world/robokit"
+DEFAULT_ENTITY_PREFIX = "/world"
+DEFAULT_WORLD_ROOT = "/world"
+DEFAULT_APP = "rerun-bridge"
+DEFAULT_URL = "rerun+http://127.0.0.1:9876/proxy"
+DEFAULT_SERVE_PORT = 9880
+CAMERA_SUFFIX = "perception/camera"
 COLOR_SUFFIX = "perception/camera/color"
 DEPTH_SUFFIX = "perception/camera/depth"
 CLOUD_SUFFIX = "perception/lidar/cloud"
-ODOM_POSITION_SUFFIX = "odom/pos"
-ODOM_TRAIL_SUFFIX = "odom/trail"
-ROBOT_SUFFIX = "state/robot"
 PATH_SUFFIX = "planning/path"
 MARKER_SUFFIX = "markers"
 ODOM_COLOR = np.array([0, 200, 0, 255], dtype=np.uint8)
@@ -61,13 +63,20 @@ def build_archetype(
         return base or entity_path(entity_prefix, DEPTH_SUFFIX), rr.DepthImage(
             values.reshape(height, width), meter=1000.0
         )
+    if kind == "camera_info":
+        return base or entity_path(entity_prefix, CAMERA_SUFFIX), rr.Pinhole(
+            width=int(header["width"]),
+            height=int(header["height"]),
+            focal_length=[float(header["fx"]), float(header["fy"])],
+            principal_point=[float(header["cx"]), float(header["cy"])],
+        )
     if kind == "cloud":
         values = np.frombuffer(payload, dtype="<f4")
         if values.size % 4:
             raise ValueError(f"cloud payload has {values.size} floats, not a multiple of 4")
         points = values.reshape(-1, 4)
         positions = np.ascontiguousarray(points[:, :3], dtype=np.float32)
-        colors = cloud_colors(points[:, 3])
+        colors = cloud_colors(points)
         return base or entity_path(entity_prefix, CLOUD_SUFFIX), rr.Points3D(
             positions, colors=colors
         )
@@ -91,12 +100,21 @@ class OdomTrail:
     def __init__(
         self,
         max_points: int = 10000,
-        entity_prefix: str = DEFAULT_ENTITY_PREFIX,
+        entity_base: str = None,
+        trail: bool = True,
         robot_body: bool = False,
+        robot_entity: str = None,
     ):
         self._points = deque(maxlen=max_points)
-        self.entity_prefix = entity_prefix
+        self.entity_base = str(
+            entity_base or entity_path(DEFAULT_ENTITY_PREFIX, "odom")
+        ).rstrip("/")
+        self.trail = trail
         self.robot_body = robot_body
+        self.robot_entity = str(
+            robot_entity or entity_path(DEFAULT_ENTITY_PREFIX, "state/robot")
+        ).rstrip("/")
+        self._trail_cleared = False
 
     def update(self, header: dict):
         import rerun as rr
@@ -108,18 +126,24 @@ class OdomTrail:
         points = np.asarray(self._points, dtype="<f4")
         entries = [
             (
-                entity_path(self.entity_prefix, ODOM_POSITION_SUFFIX),
-                rr.Points3D(
-                    [points[-1]], radii=[0.15], colors=[ODOM_COLOR]
-                ),
-            ),
-            (
-                entity_path(self.entity_prefix, ODOM_TRAIL_SUFFIX),
-                rr.LineStrips3D([points], colors=[ODOM_COLOR]),
-            ),
+                f"{self.entity_base}/pos",
+                rr.Points3D([points[-1]], radii=[0.15], colors=[ODOM_COLOR]),
+            )
         ]
+        if self.trail:
+            entries.append(
+                (
+                    f"{self.entity_base}/trail",
+                    rr.LineStrips3D([points], colors=[ODOM_COLOR]),
+                )
+            )
+        elif not self._trail_cleared:
+            entries.append(
+                (f"{self.entity_base}/trail", rr.Clear(recursive=True))
+            )
+            self._trail_cleared = True
         if self.robot_body:
-            robot = entity_path(self.entity_prefix, ROBOT_SUFFIX)
+            robot = self.robot_entity
             orientation = header.get("orientation") or [0.0, 0.0, 0.0, 1.0]
             entries.extend(
                 [
@@ -365,19 +389,32 @@ class ServerHealth:
         threading.Thread(target=watch, name="rerun-server-health", daemon=True).start()
 
 
-def build_blueprint(entity_prefix: str = DEFAULT_ENTITY_PREFIX):
-    """A 3D world view with the Gsplat camera beside it."""
+def build_blueprint(
+    world_root: str = DEFAULT_WORLD_ROOT,
+    streams=None,
+    mode: str = "auto",
+    entity_prefix: str = DEFAULT_ENTITY_PREFIX,
+):
+    """Build the default layout, or return None when the mode is ``none``."""
     import rerun.blueprint as rrb
 
+    if mode == "none":
+        return None
+    camera_entity = None
+    if streams is None:
+        camera_entity = entity_path(entity_prefix, COLOR_SUFFIX)
+    else:
+        for stream in streams:
+            if stream.get("enabled", True) and stream.get("type") == "compressed_image":
+                camera_entity = stream.get("entity")
+                break
+    views = [rrb.Spatial3DView(origin=world_root, name="World")]
+    if camera_entity:
+        views.append(rrb.Spatial2DView(origin=camera_entity, name="Camera"))
+    if len(views) == 1:
+        return rrb.Blueprint(views[0])
     return rrb.Blueprint(
-        rrb.Horizontal(
-            rrb.Spatial3DView(origin="/world", name="World"),
-            rrb.Spatial2DView(
-                origin=entity_path(entity_prefix, COLOR_SUFFIX), name="Gsplat"
-            ),
-            column_shares=[3, 1],
-            name="RoboKit",
-        )
+        rrb.Horizontal(*views, column_shares=[3, 1], name="Rerun Bridge")
     )
 
 
@@ -387,6 +424,9 @@ def serve_stream(
     app_id,
     recording_id=None,
     entity_prefix=DEFAULT_ENTITY_PREFIX,
+    streams=None,
+    blueprint_mode="auto",
+    world_root=DEFAULT_WORLD_ROOT,
 ):
     """Create the recording and either serve it or connect to an existing server."""
     import rerun as rr
@@ -402,9 +442,9 @@ def serve_stream(
         raise RuntimeError("rerun recording was not initialized")
     # Keep a layout saved in the viewer active; the default layout still
     # applies to a viewer that has no saved layout yet.
-    recording.send_blueprint(
-        build_blueprint(entity_prefix), make_active=False
-    )
+    blueprint = build_blueprint(world_root, streams, blueprint_mode, entity_prefix)
+    if blueprint is not None:
+        recording.send_blueprint(blueprint, make_active=False)
     return recording
 
 
@@ -413,13 +453,15 @@ def pump_connection(
     log,
     on_frame=None,
     health=None,
-    trail=None,
+    trails=None,
     entity_prefix=DEFAULT_ENTITY_PREFIX,
+    default_robot_body=False,
 ) -> int:
     """Read frames from one tee connection until it closes; never raises on RST."""
     logged = 0
     warned = set()
     warned_frames = set()
+    trails = {} if trails is None else trails
     while True:
         try:
             header, payload = recv_frame(connection)
@@ -437,8 +479,20 @@ def pump_connection(
         try:
             kind = header.get("kind")
             if kind == "odom":
+                base = header.get("base") or entity_path(entity_prefix, "odom")
+                trail = trails.get(base)
                 if trail is None:
-                    raise ValueError("odom frame without a trail")
+                    trail = OdomTrail(
+                        max_points=int(header.get("max_trail_points", 10000)),
+                        entity_base=base,
+                        trail=bool(header.get("trail", True)),
+                        robot_body=bool(
+                            header.get("robot_body", default_robot_body)
+                        ),
+                        robot_entity=header.get("robot_entity")
+                        or entity_path(entity_prefix, "state/robot"),
+                    )
+                    trails[base] = trail
                 entries = trail.update(header)
             elif kind == "marker":
                 entries = [
@@ -473,14 +527,24 @@ def run_sink(
     on_frame=None,
     entity_prefix=DEFAULT_ENTITY_PREFIX,
     robot_body=False,
+    streams=None,
+    blueprint_mode="auto",
+    world_root=DEFAULT_WORLD_ROOT,
 ) -> None:
     """Serve one TCP connection at a time and log every frame it receives."""
     recording = retry_connect(
         lambda: serve_stream(
-            url, serve_port, app_id, recording_id, entity_prefix
+            url,
+            serve_port,
+            app_id,
+            recording_id,
+            entity_prefix,
+            streams=streams,
+            blueprint_mode=blueprint_mode,
+            world_root=world_root,
         )
     )
-    trail = OdomTrail(entity_prefix=entity_prefix, robot_body=robot_body)
+    trails = {}
 
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -501,53 +565,101 @@ def run_sink(
                 recording.log,
                 on_frame,
                 health,
-                trail,
+                trails,
                 entity_prefix,
+                robot_body,
             )
+
+
+def resolve_settings(args, config):
+    """Resolve CLI > config > neutral defaults."""
+    rerun_cfg = (config or {}).get("rerun", {})
+    ros_cfg = (config or {}).get("ros", {})
+    return {
+        "url": args.url or rerun_cfg.get("url") or DEFAULT_URL,
+        "serve": bool(args.serve or rerun_cfg.get("serve", False)),
+        "serve_port": (
+            args.serve_port
+            if args.serve_port is not None
+            else rerun_cfg.get("port", DEFAULT_SERVE_PORT)
+        ),
+        "app": args.app or rerun_cfg.get("app") or DEFAULT_APP,
+        "recording_id": args.recording_id or rerun_cfg.get("recording_id"),
+        "entity_prefix": (
+            args.entity_prefix
+            or rerun_cfg.get("entity_prefix")
+            or DEFAULT_ENTITY_PREFIX
+        ),
+        "world_root": (
+            args.world_root
+            or rerun_cfg.get("world_root")
+            or DEFAULT_WORLD_ROOT
+        ),
+        "blueprint": args.blueprint or rerun_cfg.get("blueprint") or "auto",
+        "streams": None if config is None else config.get("streams", []),
+        "listen": ros_cfg.get("sink") or args.listen or "127.0.0.1:19084",
+        "robot_body": bool(args.robot_body),
+    }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--listen", default="127.0.0.1:19084", help="tee endpoint")
-    parser.add_argument(
-        "--url", default="rerun+http://127.0.0.1:9877/proxy", help="Rerun gRPC server"
-    )
+    parser.add_argument("--config", default="", help="normalized bridge JSON")
+    parser.add_argument("--listen", default=None, help="tee endpoint")
+    parser.add_argument("--url", default=None, help="Rerun gRPC server")
     parser.add_argument("--serve", action="store_true", help="start our own gRPC server")
-    parser.add_argument("--serve-port", type=int, default=9880)
-    parser.add_argument("--app", default="ZeroAgent", help="Rerun application id")
+    parser.add_argument("--serve-port", type=int, default=None)
+    parser.add_argument("--app", default=None, help="Rerun application id")
     parser.add_argument(
         "--entity-prefix",
-        default=os.environ.get(
-            "ROBOKIT_RERUN_ENTITY_PREFIX", DEFAULT_ENTITY_PREFIX
-        ),
+        default=None,
         help="Rerun entity prefix, e.g. /world/drone",
     )
     parser.add_argument(
+        "--world-root",
+        default=None,
+        help="origin of the 3D blueprint view",
+    )
+    parser.add_argument(
+        "--blueprint",
+        choices=("auto", "none"),
+        default=None,
+        help="blueprint mode",
+    )
+    parser.add_argument(
         "--recording-id",
-        default=os.environ.get("ROBOKIT_RERUN_RECORDING_ID") or None,
+        default=None,
         help="Rerun recording id shared with other producers",
     )
     parser.add_argument(
         "--robot-body",
         action="store_true",
-        default=os.environ.get("ROBOKIT_RERUN_ROBOT_BODY") == "1",
         help="draw a proxy body from the odom pose",
     )
     args = parser.parse_args()
 
-    host, _, port = args.listen.rpartition(":")
+    config = None
+    if args.config:
+        with open(args.config, encoding="utf-8") as handle:
+            config = json.load(handle)
+    settings = resolve_settings(args, config)
+
+    host, _, port = settings["listen"].rpartition(":")
     if not host or not port.isdigit():
-        parser.error(f"--listen needs host:port, got {args.listen!r}")
-    serve_port = args.serve_port if args.serve else None
+        parser.error("--listen needs host:port, got %r" % (settings["listen"],))
+    serve_port = settings["serve_port"] if settings["serve"] else None
     run_sink(
         listen_host=host,
         listen_port=int(port),
-        url=None if args.serve else args.url,
+        url=None if settings["serve"] else settings["url"],
         serve_port=serve_port,
-        app_id=args.app,
-        recording_id=args.recording_id,
-        entity_prefix=args.entity_prefix,
-        robot_body=args.robot_body,
+        app_id=settings["app"],
+        recording_id=settings["recording_id"],
+        entity_prefix=settings["entity_prefix"],
+        robot_body=settings["robot_body"],
+        streams=settings["streams"],
+        blueprint_mode=settings["blueprint"],
+        world_root=settings["world_root"],
     )
     return 0
 

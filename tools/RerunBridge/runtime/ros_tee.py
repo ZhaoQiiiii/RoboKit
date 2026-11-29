@@ -4,6 +4,7 @@ Runs on Python 3.8 (rospy) only; it must never import rerun.
 """
 
 import argparse
+import json
 import socket
 import time
 
@@ -82,6 +83,22 @@ def depth_image_frame(msg):
     return header, payload
 
 
+def camera_info_frame(msg):
+    k = list(getattr(msg, "K", ()) or ())
+    if len(k) != 9:
+        raise ValueError(f"CameraInfo K must have 9 values, got {len(k)}")
+    header = _base_header(msg, "camera_info")
+    header.update(
+        width=int(msg.width),
+        height=int(msg.height),
+        fx=float(k[0]),
+        fy=float(k[4]),
+        cx=float(k[2]),
+        cy=float(k[5]),
+    )
+    return header, b""
+
+
 def cloud_frame(msg, max_points: int):
     points = subsample(parse_cloud2(msg), max_points)
     header = _base_header(msg, "cloud")
@@ -124,6 +141,12 @@ def odom_frame(msg):
     header["position"] = position
     header["orientation"] = orientation
     return header, b""
+
+
+def odom_frame_with_options(msg, options):
+    header, payload = odom_frame(msg)
+    header.update(options)
+    return header, payload
 
 
 def marker_frame(marker):
@@ -216,6 +239,45 @@ def path_frame(msg):
     return header, points.tobytes()
 
 
+STREAM_TYPE_MAP = {
+    "compressed_image": ("color", "CompressedImage", compressed_image_frame, False),
+    "depth": ("depth", "Image", depth_image_frame, False),
+    "camera_info": ("camera_info", "CameraInfo", camera_info_frame, False),
+    "point_cloud2": ("cloud", "PointCloud2", None, False),
+    "odometry": ("odom", "Odometry", None, False),
+    "path": ("path", "Path", path_frame, False),
+    "marker": ("marker", "Marker", marker_frame, False),
+    "marker_array": ("marker", "MarkerArray", marker_frames, True),
+}
+
+
+def stream_plan(config):
+    """Return subscription tuples for a normalized bridge config."""
+    plan = []
+    for stream in config.get("streams", []):
+        if not stream.get("enabled", True):
+            continue
+        stream_type = stream["type"]
+        kind, msg_type, builder, multi = STREAM_TYPE_MAP[stream_type]
+        hz = float(stream.get("hz", 0.0))
+        base = stream.get("entity", "")
+        if stream_type == "point_cloud2":
+            limit = int(stream.get("max_points", 20000))
+            builder = lambda msg, limit=limit: cloud_frame(msg, limit)
+        elif stream_type == "odometry":
+            options = {
+                "trail": bool(stream.get("trail", True)),
+                "robot_body": bool(stream.get("robot_body", False)),
+                "robot_entity": stream.get("robot_entity", ""),
+                "max_trail_points": int(stream.get("max_trail_points", 10000)),
+            }
+            builder = lambda msg, options=options: odom_frame_with_options(
+                msg, options
+            )
+        plan.append((kind, stream["topic"], msg_type, builder, hz, multi, base))
+    return plan
+
+
 def subscription_plan(args):
     """Return (kind, topic, message type, builder, hz, multi, base) per topic."""
     plan = []
@@ -241,6 +303,19 @@ def subscription_plan(args):
                 args.depth_hz,
                 False,
                 "",
+            )
+        )
+    if args.camera_info_topic:
+        topic, base = split_topic_spec(args.camera_info_topic)
+        plan.append(
+            (
+                "camera_info",
+                topic,
+                "CameraInfo",
+                camera_info_frame,
+                args.camera_info_hz,
+                False,
+                base,
             )
         )
     for spec in args.cloud_topic:
@@ -301,6 +376,7 @@ def main() -> int:
         "--image-topic", default="/gsplat_render/camera0/color/image/compressed"
     )
     parser.add_argument("--depth-topic", default="")
+    parser.add_argument("--camera-info-topic", default="")
     parser.add_argument("--cloud-topic", action="append", default=None)
     parser.add_argument("--odom-topic", default="")
     parser.add_argument("--marker-topic", action="append", default=[])
@@ -308,25 +384,39 @@ def main() -> int:
     parser.add_argument("--path-topic", action="append", default=[])
     parser.add_argument("--image-hz", type=float, default=15.0)
     parser.add_argument("--depth-hz", type=float, default=5.0)
+    parser.add_argument("--camera-info-hz", type=float, default=1.0)
     parser.add_argument("--cloud-hz", type=float, default=5.0)
     parser.add_argument("--odom-hz", type=float, default=10.0)
     parser.add_argument("--marker-hz", type=float, default=5.0)
     parser.add_argument("--path-hz", type=float, default=5.0)
     parser.add_argument("--max-points", type=int, default=20000)
+    parser.add_argument("--config", default="", help="normalized bridge JSON")
+    parser.add_argument("--node-name", default="rerun_bridge_tee")
     args = parser.parse_args()
-    if args.cloud_topic is None:
-        args.cloud_topic = ["/super/sim/cloud_registered"]
+    if args.config:
+        with open(args.config, encoding="utf-8") as handle:
+            config = json.load(handle)
+        plan = stream_plan(config)
+        sink = config["ros"]["sink"]
+        node_name = config["ros"]["node_name"]
+    else:
+        if args.cloud_topic is None:
+            args.cloud_topic = ["/super/sim/cloud_registered"]
+        plan = subscription_plan(args)
+        sink = args.sink
+        node_name = args.node_name
 
     import rospy
     from nav_msgs.msg import Odometry, Path
-    from sensor_msgs.msg import CompressedImage, Image, PointCloud2
+    from sensor_msgs.msg import CameraInfo, CompressedImage, Image, PointCloud2
     from visualization_msgs.msg import Marker, MarkerArray
 
-    rospy.init_node("robokit_rerun_tee", anonymous=True)
-    link = SinkLink(args.sink)
+    rospy.init_node(node_name, anonymous=True)
+    link = SinkLink(sink)
     stats = {
         "color": 0,
         "depth": 0,
+        "camera_info": 0,
         "cloud": 0,
         "odom": 0,
         "marker": 0,
@@ -402,6 +492,7 @@ def main() -> int:
     message_types = {
         "CompressedImage": CompressedImage,
         "Image": Image,
+        "CameraInfo": CameraInfo,
         "PointCloud2": PointCloud2,
         "Odometry": Odometry,
         "Marker": Marker,
@@ -409,7 +500,7 @@ def main() -> int:
         "Path": Path,
     }
     subscriptions = []
-    for kind, topic, msg_type, builder, hz, multi, base in subscription_plan(args):
+    for kind, topic, msg_type, builder, hz, multi, base in plan:
         callback = (
             make_multi_callback(kind, RateGate(hz), builder, base)
             if multi
@@ -421,21 +512,13 @@ def main() -> int:
     if not subscriptions:
         print("tee: no topics configured", flush=True)
     else:
-        print(
-            "tee: sink=%s image=%r depth=%r clouds=%r odom=%r markers=%r "
-            "marker_arrays=%r paths=%r"
-            % (
-                args.sink,
-                args.image_topic,
-                args.depth_topic,
-                args.cloud_topic,
-                args.odom_topic,
-                args.marker_topic,
-                args.marker_array_topic,
-                args.path_topic,
-            ),
-            flush=True,
-        )
+        print("tee: sink=%s streams=%d" % (sink, len(plan)), flush=True)
+        for kind, topic, _msg_type, _builder, hz, _multi, base in plan:
+            print(
+                "tee: %s %s -> %s @ %sHz"
+                % (kind, topic, base or "<default>", hz),
+                flush=True,
+            )
     rospy.spin()
     return 0
 

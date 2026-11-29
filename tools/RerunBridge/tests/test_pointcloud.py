@@ -54,12 +54,50 @@ class PointCloudTest(unittest.TestCase):
         np.testing.assert_allclose(kept[0], points[0])
 
     def test_cloud_colors_in_uint8_range(self):
-        colors = cloud_colors(np.array([0.0, 50.0, 100.0], dtype=np.float32))
+        points = np.array(
+            [[0, 0, 0, 0.0], [0, 0, 0, 50.0], [0, 0, 0, 100.0]], dtype=np.float32
+        )
+        colors = cloud_colors(points)
         self.assertEqual(colors.shape, (3, 3))
         self.assertEqual(colors.dtype, np.uint8)
         # 低强度偏蓝（B > R），高强度偏红（R > B）。
         self.assertGreater(int(colors[0][2]), int(colors[0][0]))
         self.assertGreater(int(colors[-1][0]), int(colors[-1][2]))
+
+    def test_cloud_colors_fall_back_to_height_when_intensity_is_constant(self):
+        points = np.array(
+            [[0, 0, -1.0, 1.0], [0, 0, 4.5, 1.0], [0, 0, 10.0, 1.0]],
+            dtype=np.float32,
+        )
+        colors = cloud_colors(points)
+        # 低处偏蓝，高处偏红，中间与两端都不同色。
+        self.assertGreater(int(colors[0][2]), int(colors[0][0]))
+        self.assertGreater(int(colors[-1][0]), int(colors[-1][2]))
+        self.assertFalse(np.array_equal(colors[0], colors[1]))
+        self.assertFalse(np.array_equal(colors[1], colors[2]))
+
+    def test_cloud_colors_span_gradient_for_a_narrow_height_range(self):
+        # rog_map occ 的 z 常常只在 0.25–1.95 m 之间，固定 -1..10 m 会把颜色压缩成一片蓝。
+        points = np.array(
+            [[0, 0, 0.25, 0.0], [0, 0, 1.10, 0.0], [0, 0, 1.95, 0.0]],
+            dtype=np.float32,
+        )
+        colors = cloud_colors(points)
+        self.assertGreater(int(colors[0][2]), int(colors[0][0]))
+        self.assertGreater(int(colors[-1][0]), int(colors[-1][2]))
+
+    def test_cloud_colors_keep_intensity_when_it_varies(self):
+        # 高度相同、强度不同：若错误地按高度上色，三个点会是同一颜色。
+        points = np.array(
+            [[0, 0, 0, 0.0], [0, 0, 0, 50.0], [0, 0, 0, 100.0]], dtype=np.float32
+        )
+        colors = cloud_colors(points)
+        self.assertFalse(np.array_equal(colors[0], colors[-1]))
+
+    def test_cloud_colors_empty(self):
+        colors = cloud_colors(np.zeros((0, 4), dtype=np.float32))
+        self.assertEqual(colors.shape, (0, 3))
+        self.assertEqual(colors.dtype, np.uint8)
 
 
 if __name__ == "__main__":

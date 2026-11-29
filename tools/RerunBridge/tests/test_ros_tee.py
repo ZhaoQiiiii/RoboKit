@@ -7,8 +7,10 @@ import numpy as np
 
 from frame_protocol import recv_frame
 from ros_tee import (
+    STREAM_TYPE_MAP,
     RateGate,
     SinkLink,
+    camera_info_frame,
     cloud_frame,
     compressed_image_frame,
     depth_image_frame,
@@ -17,6 +19,7 @@ from ros_tee import (
     odom_frame,
     path_frame,
     split_topic_spec,
+    stream_plan,
     subscription_plan,
 )
 
@@ -97,6 +100,24 @@ class TeeTest(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             depth_image_frame(msg)
+
+    def test_camera_info_frame(self):
+        msg = types.SimpleNamespace(
+            width=640,
+            height=480,
+            K=[618.6, 0.0, 320.0, 0.0, 618.6, 240.0, 0.0, 0.0, 1.0],
+            header=types.SimpleNamespace(
+                frame_id="camera0", stamp=types.SimpleNamespace(to_sec=lambda: 3.0)
+            ),
+        )
+        header, payload = camera_info_frame(msg)
+        self.assertEqual(header["kind"], "camera_info")
+        self.assertEqual((header["width"], header["height"]), (640, 480))
+        self.assertAlmostEqual(header["fx"], 618.6)
+        self.assertAlmostEqual(header["fy"], 618.6)
+        self.assertAlmostEqual(header["cx"], 320.0)
+        self.assertAlmostEqual(header["cy"], 240.0)
+        self.assertEqual(payload, b"")
 
     def test_cloud_frame_downsample(self):
         points = np.arange(400, dtype="<f4").reshape(100, 4)
@@ -202,6 +223,7 @@ class SubscriptionPlanTest(unittest.TestCase):
         values = {
             "image_topic": "",
             "depth_topic": "",
+            "camera_info_topic": "",
             "cloud_topic": [],
             "odom_topic": "",
             "path_topic": [],
@@ -209,6 +231,7 @@ class SubscriptionPlanTest(unittest.TestCase):
             "marker_array_topic": [],
             "image_hz": 15.0,
             "depth_hz": 5.0,
+            "camera_info_hz": 1.0,
             "cloud_hz": 5.0,
             "odom_hz": 10.0,
             "marker_hz": 5.0,
@@ -264,6 +287,97 @@ class SubscriptionPlanTest(unittest.TestCase):
 
     def test_plan_skips_empty_topics(self):
         self.assertEqual(subscription_plan(self._args()), [])
+
+    def test_plan_includes_camera_info(self):
+        plan = subscription_plan(
+            self._args(
+                camera_info_topic="/info@/world/drone/perception/camera",
+                camera_info_hz=0.5,
+            )
+        )
+        summary = [
+            (kind, topic, msg_type, hz, multi, base)
+            for kind, topic, msg_type, _builder, hz, multi, base in plan
+        ]
+        self.assertEqual(
+            summary,
+            [
+                (
+                    "camera_info",
+                    "/info",
+                    "CameraInfo",
+                    0.5,
+                    False,
+                    "/world/drone/perception/camera",
+                )
+            ],
+        )
+
+
+class StreamPlanTest(unittest.TestCase):
+    def _config(self, streams):
+        return {"ros": {"sink": "127.0.0.1:19084", "node_name": "tee"}, "streams": streams}
+
+    def test_stream_plan_maps_all_types(self):
+        config = self._config([
+            {"topic": "/c", "type": "compressed_image", "entity": "/e/c", "hz": 15, "enabled": True},
+            {"topic": "/d", "type": "depth", "entity": "/e/d", "hz": 5, "enabled": True},
+            {"topic": "/i", "type": "camera_info", "entity": "/e/i", "hz": 1, "enabled": True},
+            {"topic": "/p", "type": "point_cloud2", "entity": "/e/p", "hz": 5, "enabled": True, "max_points": 10},
+            {"topic": "/o", "type": "odometry", "entity": "/e/o", "hz": 10, "enabled": True,
+             "trail": True, "robot_body": True, "max_trail_points": 100},
+            {"topic": "/t", "type": "path", "entity": "/e/t", "hz": 5, "enabled": True},
+            {"topic": "/m", "type": "marker", "entity": "/e/m", "hz": 5, "enabled": True},
+            {"topic": "/ma", "type": "marker_array", "entity": "/e/ma", "hz": 5, "enabled": True},
+        ])
+        summary = [
+            (kind, topic, msg_type, hz, multi, base)
+            for kind, topic, msg_type, _builder, hz, multi, base in stream_plan(config)
+        ]
+        self.assertEqual(summary, [
+            ("color", "/c", "CompressedImage", 15.0, False, "/e/c"),
+            ("depth", "/d", "Image", 5.0, False, "/e/d"),
+            ("camera_info", "/i", "CameraInfo", 1.0, False, "/e/i"),
+            ("cloud", "/p", "PointCloud2", 5.0, False, "/e/p"),
+            ("odom", "/o", "Odometry", 10.0, False, "/e/o"),
+            ("path", "/t", "Path", 5.0, False, "/e/t"),
+            ("marker", "/m", "Marker", 5.0, False, "/e/m"),
+            ("marker", "/ma", "MarkerArray", 5.0, True, "/e/ma"),
+        ])
+
+    def test_stream_plan_skips_disabled(self):
+        config = self._config([
+            {"topic": "/a", "type": "path", "entity": "/e/a", "hz": 5, "enabled": False},
+            {"topic": "/b", "type": "path", "entity": "/e/b", "hz": 5, "enabled": True},
+        ])
+        self.assertEqual([entry[1] for entry in stream_plan(config)], ["/b"])
+
+    def test_stream_plan_uses_per_stream_hz(self):
+        config = self._config([
+            {"topic": "/a", "type": "point_cloud2", "entity": "/e/a", "hz": 2, "enabled": True, "max_points": 10},
+            {"topic": "/b", "type": "point_cloud2", "entity": "/e/b", "hz": 0, "enabled": True, "max_points": 10},
+        ])
+        hz = [entry[4] for entry in stream_plan(config)]
+        self.assertEqual(hz, [2.0, 0.0])
+
+    def test_odom_stream_carries_options(self):
+        config = self._config([{
+            "topic": "/o", "type": "odometry", "entity": "/e/o", "hz": 10,
+            "enabled": True, "trail": False, "robot_body": True,
+            "robot_entity": "/e/state/robot", "max_trail_points": 50,
+        }])
+        _kind, _topic, _msg, builder, _hz, _multi, _base = stream_plan(config)[0]
+        msg = types.SimpleNamespace(header=_header(), pose=types.SimpleNamespace(pose=_pose()))
+        header, _payload = builder(msg)
+        self.assertEqual(header["trail"], False)
+        self.assertEqual(header["robot_body"], True)
+        self.assertEqual(header["robot_entity"], "/e/state/robot")
+        self.assertEqual(header["max_trail_points"], 50)
+
+    def test_rate_gate_zero_disables_throttling(self):
+        gate = RateGate(0.0)
+        self.assertTrue(gate.allow(0.0))
+        self.assertTrue(gate.allow(0.0))
 
 
 if __name__ == "__main__":

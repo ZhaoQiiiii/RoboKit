@@ -1,5 +1,6 @@
 import socket
 import struct
+import types
 import unittest
 from unittest import mock
 
@@ -15,6 +16,7 @@ from rerun_sink import (
     marker_archetype,
     probe_server,
     pump_connection,
+    resolve_settings,
     retry_connect,
     serve_stream,
     world_frame_mismatch,
@@ -47,7 +49,7 @@ class SinkFramesTest(unittest.TestCase):
         entity, archetype = build_archetype(
             {"kind": "color", "media_type": "image/jpeg"}, b"\xff\xd8jpeg"
         )
-        self.assertEqual(entity, "/world/robokit/perception/camera/color")
+        self.assertEqual(entity, "/world/perception/camera/color")
         self.assertIsInstance(archetype, rr.EncodedImage)
 
     def test_custom_entity_prefix(self):
@@ -58,10 +60,41 @@ class SinkFramesTest(unittest.TestCase):
         )
         self.assertEqual(entity, "/world/drone/perception/camera/color")
 
+    def test_camera_info_returns_pinhole(self):
+        header = {
+            "kind": "camera_info",
+            "width": 640,
+            "height": 480,
+            "fx": 618.6,
+            "fy": 618.6,
+            "cx": 320.0,
+            "cy": 240.0,
+            "base": "/world/drone/perception/camera",
+        }
+        entity, archetype = build_archetype(header, b"", entity_prefix="/world/drone")
+        self.assertEqual(entity, "/world/drone/perception/camera")
+        self.assertIsInstance(archetype, rr.Pinhole)
+
+    def test_camera_info_defaults_to_camera_parent(self):
+        entity, _ = build_archetype(
+            {
+                "kind": "camera_info",
+                "width": 640,
+                "height": 480,
+                "fx": 618.6,
+                "fy": 618.6,
+                "cx": 320.0,
+                "cy": 240.0,
+            },
+            b"",
+            entity_prefix="/world/drone",
+        )
+        self.assertEqual(entity, "/world/drone/perception/camera")
+
     def test_blueprint_uses_the_entity_prefix(self):
         import rerun.blueprint as rrb
 
-        blueprint = build_blueprint("/world/drone")
+        blueprint = build_blueprint("/world", entity_prefix="/world/drone")
         root = blueprint.root_container
         self.assertIsInstance(root, rrb.Horizontal)
         self.assertEqual(root.contents[1].origin, "/world/drone/perception/camera/color")
@@ -71,7 +104,7 @@ class SinkFramesTest(unittest.TestCase):
         entity, archetype = build_archetype(
             {"kind": "depth", "width": 2, "height": 2}, payload
         )
-        self.assertEqual(entity, "/world/robokit/perception/camera/depth")
+        self.assertEqual(entity, "/world/perception/camera/depth")
         self.assertIsInstance(archetype, rr.DepthImage)
 
     def test_cloud_returns_points3d(self):
@@ -79,7 +112,7 @@ class SinkFramesTest(unittest.TestCase):
         entity, archetype = build_archetype(
             {"kind": "cloud", "point_count": 2}, points.tobytes()
         )
-        self.assertEqual(entity, "/world/robokit/perception/lidar/cloud")
+        self.assertEqual(entity, "/world/perception/lidar/cloud")
         self.assertIsInstance(archetype, rr.Points3D)
 
     def test_cloud_uses_an_explicit_base(self):
@@ -158,7 +191,7 @@ class SinkFramesTest(unittest.TestCase):
         self.assertIsInstance(root, rrb.Horizontal)
         views = root.contents
         self.assertEqual(views[0].origin, "/world")
-        self.assertEqual(views[1].origin, "/world/robokit/perception/camera/color")
+        self.assertEqual(views[1].origin, "/world/perception/camera/color")
 
     def test_serve_stream_keeps_a_saved_viewer_layout_active(self):
         recording = mock.Mock()
@@ -223,20 +256,24 @@ class OdomMarkerSinkTest(unittest.TestCase):
         updates = trail.update({"kind": "odom", "position": [1.0, 2.0, 3.0]})
         updates += trail.update({"kind": "odom", "position": [4.0, 5.0, 6.0]})
         entities = [entity for entity, _ in updates]
-        self.assertIn("/world/robokit/odom/pos", entities)
-        self.assertIn("/world/robokit/odom/trail", entities)
-        trails = [a for e, a in updates if e == "/world/robokit/odom/trail"]
+        self.assertIn("/world/odom/pos", entities)
+        self.assertIn("/world/odom/trail", entities)
+        trails = [a for e, a in updates if e == "/world/odom/trail"]
         self.assertIsInstance(trails[-1], rr.LineStrips3D)
 
     def test_custom_odom_prefix(self):
-        trail = OdomTrail(entity_prefix="/world/drone")
+        trail = OdomTrail(entity_base="/world/drone/odom")
         updates = trail.update({"kind": "odom", "position": [1.0, 2.0, 3.0]})
         entities = [entity for entity, _ in updates]
         self.assertIn("/world/drone/odom/pos", entities)
         self.assertIn("/world/drone/odom/trail", entities)
 
     def test_robot_body_from_odom(self):
-        trail = OdomTrail(entity_prefix="/world/drone", robot_body=True)
+        trail = OdomTrail(
+            entity_base="/world/drone/odom",
+            robot_body=True,
+            robot_entity="/world/drone/state/robot",
+        )
         updates = trail.update(
             {
                 "kind": "odom",
@@ -252,7 +289,7 @@ class OdomMarkerSinkTest(unittest.TestCase):
     def test_line_strip_marker(self):
         payload = np.array([[0, 0, 0], [1, 0, 0]], dtype="<f4").tobytes()
         entity, archetype = marker_archetype(_marker_header(), payload)
-        self.assertEqual(entity, "/world/robokit/markers/fov/1")
+        self.assertEqual(entity, "/world/markers/fov/1")
         self.assertIsInstance(archetype, rr.LineStrips3D)
 
     def test_custom_marker_prefix(self):
@@ -283,7 +320,7 @@ class OdomMarkerSinkTest(unittest.TestCase):
     def test_arrow_marker(self):
         payload = np.array([[0, 0, 0], [1, 0, 0]], dtype="<f4").tobytes()
         entity, archetype = marker_archetype(_marker_header(type=0), payload)
-        self.assertEqual(entity, "/world/robokit/markers/fov/1")
+        self.assertEqual(entity, "/world/markers/fov/1")
         self.assertIsInstance(archetype, rr.Arrows3D)
 
     def test_marker_array_delete_all_clears_base(self):
@@ -342,13 +379,141 @@ class OdomMarkerSinkTest(unittest.TestCase):
             logged = pump_connection(
                 server,
                 lambda entity, archetype: received.append(entity),
-                trail=OdomTrail(),
+                trails={},
             )
             self.assertGreaterEqual(logged, 2)
-            self.assertIn("/world/robokit/odom/trail", received)
+            self.assertIn("/world/odom/trail", received)
         finally:
             client.close()
             server.close()
+
+
+class MultiTrailTest(unittest.TestCase):
+    def test_odom_trails_are_independent_per_base(self):
+        trails = {}
+        server, client = socket.socketpair()
+        try:
+            send_frame(client, {"kind": "odom", "base": "/a/odom", "position": [0.0, 0.0, 0.0]})
+            send_frame(client, {"kind": "odom", "base": "/b/odom", "position": [1.0, 1.0, 1.0]})
+            client.shutdown(socket.SHUT_WR)
+            received = []
+            pump_connection(server, lambda entity, archetype: received.append(entity), trails=trails)
+            self.assertIn("/a/odom/pos", received)
+            self.assertIn("/b/odom/pos", received)
+            self.assertEqual(set(trails), {"/a/odom", "/b/odom"})
+        finally:
+            client.close()
+            server.close()
+
+    def test_same_base_shares_one_trail(self):
+        trails = {}
+        server, client = socket.socketpair()
+        try:
+            send_frame(client, {"kind": "odom", "base": "/a/odom", "position": [0.0, 0.0, 0.0]})
+            send_frame(client, {"kind": "odom", "base": "/a/odom", "position": [1.0, 0.0, 0.0]})
+            client.shutdown(socket.SHUT_WR)
+            received = []
+            pump_connection(server, lambda entity, archetype: received.append(entity), trails=trails)
+            self.assertEqual(set(trails), {"/a/odom"})
+            self.assertEqual(received.count("/a/odom/trail"), 2)
+        finally:
+            client.close()
+            server.close()
+
+    def test_odom_trail_disabled_clears_once(self):
+        trail = OdomTrail(entity_base="/world/odom", trail=False)
+        first = trail.update({"kind": "odom", "position": [0.0, 0.0, 0.0]})
+        second = trail.update({"kind": "odom", "position": [1.0, 1.0, 1.0]})
+        self.assertIn("/world/odom/trail", [entity for entity, _ in first])
+        self.assertIsInstance(dict(first)["/world/odom/trail"], rr.Clear)
+        self.assertNotIn("/world/odom/trail", [entity for entity, _ in second])
+
+    def test_robot_entity_is_independent_of_odom_base(self):
+        trail = OdomTrail(
+            entity_base="/world/drone/odom",
+            robot_body=True,
+            robot_entity="/world/drone/state/robot",
+        )
+        updates = trail.update({"kind": "odom", "position": [1.0, 2.0, 3.0]})
+        self.assertIn("/world/drone/state/robot", [entity for entity, _ in updates])
+        self.assertIn("/world/drone/odom/pos", [entity for entity, _ in updates])
+
+
+class BlueprintModeTest(unittest.TestCase):
+    def test_blueprint_auto_uses_camera_stream(self):
+        import rerun.blueprint as rrb
+        blueprint = build_blueprint(
+            "/world",
+            [{"type": "compressed_image", "entity": "/world/drone/camera/color", "enabled": True}],
+        )
+        root = blueprint.root_container
+        self.assertIsInstance(root, rrb.Horizontal)
+        self.assertEqual(root.contents[1].origin, "/world/drone/camera/color")
+
+    def test_blueprint_auto_without_camera_has_only_3d(self):
+        import rerun.blueprint as rrb
+        blueprint = build_blueprint(
+            "/world",
+            [{"type": "point_cloud2", "entity": "/world/drone/lidar", "enabled": True}],
+        )
+        root = blueprint.root_container
+        self.assertIsInstance(root, rrb.Tabs)
+        self.assertEqual(len(root.contents), 1)
+        self.assertIsInstance(root.contents[0], rrb.Spatial3DView)
+
+    def test_blueprint_none_returns_none(self):
+        self.assertIsNone(build_blueprint("/world", [], mode="none"))
+
+    def test_serve_stream_none_skips_blueprint(self):
+        recording = mock.Mock()
+        with (
+            mock.patch("rerun.init"),
+            mock.patch("rerun.connect_grpc"),
+            mock.patch("rerun.get_global_data_recording", return_value=recording),
+            mock.patch("rerun_sink.probe_server"),
+        ):
+            serve_stream("rerun+http://127.0.0.1:9877/proxy", None, "app", blueprint_mode="none")
+        recording.send_blueprint.assert_not_called()
+
+    def test_resolve_settings_cli_overrides_config(self):
+        args = types.SimpleNamespace(
+            url=None, serve=False, serve_port=None, app="cli-app", recording_id=None,
+            entity_prefix=None, world_root=None, blueprint=None, listen=None,
+            robot_body=False,
+        )
+        config = {"rerun": {"app": "yaml-app"}, "ros": {"sink": "127.0.0.1:1"}, "streams": []}
+        settings = resolve_settings(args, config)
+        self.assertEqual(settings["app"], "cli-app")
+        self.assertEqual(settings["listen"], "127.0.0.1:1")
+
+    def test_resolve_settings_no_config_keeps_legacy_camera(self):
+        import rerun.blueprint as rrb
+
+        args = types.SimpleNamespace(
+            url=None, serve=False, serve_port=None, app=None, recording_id=None,
+            entity_prefix=None, world_root=None, blueprint=None, listen=None,
+            robot_body=False,
+        )
+        settings = resolve_settings(args, None)
+        self.assertIsNone(settings["streams"])
+        blueprint = build_blueprint(
+            settings["world_root"],
+            settings["streams"],
+            settings["blueprint"],
+            settings["entity_prefix"],
+        )
+        root = blueprint.root_container
+        self.assertIsInstance(root, rrb.Horizontal)
+        self.assertEqual(root.contents[1].origin, "/world/perception/camera/color")
+
+    def test_resolve_settings_empty_config_has_no_streams(self):
+        args = types.SimpleNamespace(
+            url=None, serve=False, serve_port=None, app=None, recording_id=None,
+            entity_prefix=None, world_root=None, blueprint=None, listen=None,
+            robot_body=False,
+        )
+        settings = resolve_settings(args, {"rerun": {}, "ros": {}, "streams": []})
+        self.assertEqual(settings["streams"], [])
 
 
 if __name__ == "__main__":
