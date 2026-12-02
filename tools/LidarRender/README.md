@@ -33,6 +33,12 @@ ROS odom ──► lidar_ros_bridge.py ──TCP pose──► lidar_render_tcp 
 
 点云字段固定 `x/y/z/intensity`，`FLOAT32`，`point_step=16`，`height=1`。
 
+端口是 renderer ↔ bridge 的内部通道。启动脚本会探测并 `flock` 预留默认端口
+`19082/19083`；被占用时自动向上顺延并打印 `[ports] lidar pose=… cloud=…`。显式
+`--pose-port` / `--cloud-port` 严格使用，被占用则报错。锁文件位于
+`${TMPDIR:-/tmp}/robokit-port-locks`，随启动进程或容器退出释放；`--detach` 由等待容器
+退出的后台进程保持。
+
 ## 构建与运行
 
 镜像由 `runtime/RoboKit/docker/Dockerfile` 统一构建为 `robokit:latest`（同时包含

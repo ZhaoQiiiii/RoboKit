@@ -20,7 +20,7 @@ ROS 话题 ──> ros_tee.py（Python 3.8 + rospy）
 
 ```bash
 # 在 RoboKit 仓库内
-bash scripts/runtime/rerun_bridge.sh --config /path/to/bridge.yaml
+bash scripts/runtime/run_rerun_bridge.sh --config /path/to/bridge.yaml
 
 # 同时启动 renderer 和 bridge（bridge 也可以单独启动）
 bash scripts/run.sh --rerun-config /path/to/bridge.yaml
@@ -144,11 +144,11 @@ bridge_config: flat config is deprecated; use version/rerun/ros/streams
 ### RoboKit 入口
 
 ```bash
-bash scripts/runtime/rerun_bridge.sh --config /path/to/bridge.yaml
+bash scripts/runtime/run_rerun_bridge.sh --config /path/to/bridge.yaml
 bash scripts/run.sh --rerun-config /path/to/bridge.yaml
 ```
 
-`scripts/runtime/rerun_bridge.sh` 支持 `--name`、`--log-dir`、`-d`；`run.sh` 还可以
+`scripts/runtime/run_rerun_bridge.sh` 支持 `--name`、`--log-dir`、`-d`；`run.sh` 还可以
 同时启动 GsplatRender / LidarRender / 3D Toolbox。
 
 ### 直接 docker run
@@ -159,15 +159,15 @@ docker run --rm --net=host \
   -e ROBOKIT_RERUN=1 \
   -e ROBOKIT_RERUN_CONFIG=example \
   -v /path/to/config-dir:/opt/rerun-bridge/config:ro \
-  --entrypoint /opt/rerun-bridge/docker/entrypoint.sh \
-  robokit:latest
+  --entrypoint /opt/robokit/docker/entrypoint.sh \
+  robokit:latest rerun
 # 或者只挂单个文件（挂载成 _user.yaml 并选择它）
 docker run --rm --net=host \
   -e ROBOKIT_RERUN=1 \
   -e ROBOKIT_RERUN_CONFIG=_user.yaml \
   -v /path/to/bridge.yaml:/opt/rerun-bridge/config/_user.yaml:ro \
-  --entrypoint /opt/rerun-bridge/docker/entrypoint.sh \
-  robokit:latest
+  --entrypoint /opt/robokit/docker/entrypoint.sh \
+  robokit:latest rerun
 ```
 
 目录挂载只让 `/opt/rerun-bridge/config/<name>.yaml` 可解析；必须用

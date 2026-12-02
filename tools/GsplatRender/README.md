@@ -50,6 +50,14 @@ docker restart gsplat-render
 
 不需要重建镜像；只有改 `runtime/RoboKit/docker/Dockerfile` 或依赖时才重新执行 `scripts/build.sh`。
 
+## 端口
+
+renderer 与 bridge 通过 `127.0.0.1` 的 pose/frame 两个端口通信，默认 `19080/19081`。
+启动脚本会探测并 `flock` 预留这两个端口：默认端口被占用时自动向上顺延，并打印
+`[ports] gsplat pose=… frame=…`；显式 `--pose-port` / `--frame-port` 严格使用，被占用
+则直接报错。锁文件位于 `${TMPDIR:-/tmp}/robokit-port-locks`，随启动进程或容器退出释放；
+`--detach` 模式由等待容器退出的后台进程保持。
+
 已安装依赖时也可以手工启动两个进程：
 
 ```bash
