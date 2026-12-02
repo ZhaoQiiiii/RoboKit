@@ -6,6 +6,8 @@
 
 ROBOKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE="${IMAGE:-robokit:latest}"
+# shellcheck source=../lib/port_alloc.sh
+source "$ROBOKIT_ROOT/scripts/lib/port_alloc.sh"
 
 die() {
     echo "错误: $*" >&2

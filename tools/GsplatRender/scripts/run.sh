@@ -30,11 +30,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROBOKIT_REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
+# shellcheck source=../../scripts/lib/port_alloc.sh
+source "$ROBOKIT_REPO_ROOT/scripts/lib/port_alloc.sh"
 IMAGE="${IMAGE:-robokit:latest}"
 NAME="${NAME:-gsplat-render}"
 HOST="127.0.0.1"
 POSE_PORT="19080"
 FRAME_PORT="19081"
+PORTS_EXPLICIT=0
 ODOM_TOPIC="/super/sim/lidar_slam/odom"
 PLY_FILE=""
 PARAMS_FILE=""
@@ -82,11 +86,13 @@ while [ "$#" -gt 0 ]; do
         --pose-port)
             [ "$#" -ge 2 ] || { echo "错误: --pose-port 需要参数" >&2; exit 2; }
             POSE_PORT="$2"
+            PORTS_EXPLICIT=1
             shift 2
             ;;
         --frame-port)
             [ "$#" -ge 2 ] || { echo "错误: --frame-port 需要参数" >&2; exit 2; }
             FRAME_PORT="$2"
+            PORTS_EXPLICIT=1
             shift 2
             ;;
         --odom-topic)
@@ -153,6 +159,22 @@ if docker container inspect "$NAME" >/dev/null 2>&1; then
 fi
 command -v nvidia-smi >/dev/null 2>&1 || echo "提示: 未找到 nvidia-smi，容器可能无法使用 GPU" >&2
 
+# 端口是 renderer ↔ bridge 的内部通道：显式端口被占用则失败，默认端口被占用则自动顺延。
+if [ "$PORTS_EXPLICIT" -eq 1 ]; then
+    robokit_reserve_ports "$POSE_PORT" "$FRAME_PORT" || {
+        echo "错误: 端口 $POSE_PORT/$FRAME_PORT 不可用；请换用 --pose-port/--frame-port" >&2
+        exit 1
+    }
+else
+    robokit_reserve_auto 19080 2 || {
+        echo "错误: 19080 附近没有可用的 renderer 端口" >&2
+        exit 1
+    }
+fi
+POSE_PORT="${ROBOKIT_PORTS[0]}"
+FRAME_PORT="${ROBOKIT_PORTS[1]}"
+echo "[ports] gsplat pose=$POSE_PORT frame=$FRAME_PORT"
+
 DOCKER_ARGS=(run --gpus all --net=host)
 if [ "$DETACH" -eq 1 ]; then
     DOCKER_ARGS+=(-d --name "$NAME")
@@ -178,7 +200,7 @@ fi
 DOCKER_ARGS+=(
     -v "$ROOT/runtime:/opt/gsplat-render/runtime:ro"
     -v "$ROOT/config:/opt/gsplat-render/config:ro"
-    -v "$ROOT/docker/entrypoint.sh:/opt/gsplat-render/docker/entrypoint.sh:ro"
+    -v "$ROBOKIT_REPO_ROOT/docker/entrypoint.sh:/opt/robokit/docker/entrypoint.sh:ro"
 )
 
 DOCKER_ARGS+=("$IMAGE" gsplat /data/scene.ply)
@@ -189,6 +211,7 @@ fi
 docker "${DOCKER_ARGS[@]}"
 
 if [ "$DETACH" -eq 1 ]; then
+    robokit_hold_reservations "$NAME"
     echo "容器已在后台启动: $NAME"
     echo "查看日志: docker logs -f $NAME"
     echo "停止: bash $ROOT/scripts/stop.sh $NAME"

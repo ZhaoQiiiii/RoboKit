@@ -1,7 +1,7 @@
 # Neutral Rerun bridge profile.
 #
 # Run with:
-#   bash scripts/runtime/rerun_bridge.sh --config example
+#   bash scripts/runtime/run_rerun_bridge.sh --config example
 # or pass an absolute path to your own profile.
 
 version: 1

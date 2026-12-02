@@ -199,22 +199,19 @@ WORKDIR /opt/gsplat-render
 COPY tools/GsplatRender/runtime/ ./runtime/
 COPY tools/GsplatRender/config/ ./config/
 COPY tools/GsplatRender/scripts/ ./scripts/
-COPY tools/GsplatRender/docker/entrypoint.sh ./docker/entrypoint.sh
 COPY tools/GsplatRender/README.md tools/GsplatRender/LICENSE ./
 
 COPY --from=lidar-builder /build/lidar_render_tcp /opt/lidar-render/bin/lidar_render_tcp
 COPY tools/LidarRender/marsim_render/config/ /opt/lidar-render/marsim_render/config/
 COPY tools/LidarRender/config/ /opt/lidar-render/config/
 COPY tools/LidarRender/runtime/ /opt/lidar-render/runtime/
-COPY tools/LidarRender/docker/entrypoint.sh /opt/lidar-render/docker/entrypoint.sh
 COPY tools/LidarRender/README.md tools/LidarRender/README-SOURCE.md /opt/lidar-render/
 
 COPY tools/RerunBridge /opt/rerun-bridge
 COPY docker/entrypoint.sh /opt/robokit/docker/entrypoint.sh
-RUN chmod 0755 /opt/robokit/docker/entrypoint.sh \
-      /opt/gsplat-render/docker/entrypoint.sh \
-      /opt/lidar-render/docker/entrypoint.sh \
-      /opt/rerun-bridge/docker/entrypoint.sh
+# 渲染器直接调用时用它分配空闲端口。
+COPY scripts/lib/port_alloc.sh /opt/robokit/scripts/lib/port_alloc.sh
+RUN chmod 0755 /opt/robokit/docker/entrypoint.sh
 
 EXPOSE 19080 19081 19082 19083
 ENTRYPOINT ["/opt/robokit/docker/entrypoint.sh"]

@@ -10,11 +10,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROBOKIT_REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
+# shellcheck source=../../scripts/lib/port_alloc.sh
+source "$ROBOKIT_REPO_ROOT/scripts/lib/port_alloc.sh"
 IMAGE="${IMAGE:-robokit:latest}"
 NAME="${NAME:-lidar-render}"
 HOST="127.0.0.1"
 POSE_PORT="19082"
 CLOUD_PORT="19083"
+PORTS_EXPLICIT=0
 ODOM_TOPIC="/super/sim/lidar_slam/odom"
 LOCAL_TOPIC="/super/sim/cloud_registered"
 GLOBAL_TOPIC="/super/sim/global_pc"
@@ -69,11 +73,13 @@ while [ "$#" -gt 0 ]; do
         --pose-port)
             [ "$#" -ge 2 ] || { echo "错误: --pose-port 需要参数" >&2; exit 2; }
             POSE_PORT="$2"
+            PORTS_EXPLICIT=1
             shift 2
             ;;
         --cloud-port)
             [ "$#" -ge 2 ] || { echo "错误: --cloud-port 需要参数" >&2; exit 2; }
             CLOUD_PORT="$2"
+            PORTS_EXPLICIT=1
             shift 2
             ;;
         --odom-topic)
@@ -150,6 +156,22 @@ if command -v xhost >/dev/null 2>&1; then
     xhost +local: >/dev/null 2>&1 || true
 fi
 
+# 端口是 renderer ↔ bridge 的内部通道：显式端口被占用则失败，默认端口被占用则自动顺延。
+if [ "$PORTS_EXPLICIT" -eq 1 ]; then
+    robokit_reserve_ports "$POSE_PORT" "$CLOUD_PORT" || {
+        echo "错误: 端口 $POSE_PORT/$CLOUD_PORT 不可用；请换用 --pose-port/--cloud-port" >&2
+        exit 1
+    }
+else
+    robokit_reserve_auto 19082 2 || {
+        echo "错误: 19082 附近没有可用的 renderer 端口" >&2
+        exit 1
+    }
+fi
+POSE_PORT="${ROBOKIT_PORTS[0]}"
+CLOUD_PORT="${ROBOKIT_PORTS[1]}"
+echo "[ports] lidar pose=$POSE_PORT cloud=$CLOUD_PORT"
+
 DOCKER_ARGS=(run --gpus all --net=host)
 if [ "$DETACH" -eq 1 ]; then
     DOCKER_ARGS+=(-d --name "$NAME")
@@ -179,7 +201,7 @@ DOCKER_ARGS+=(
     -v "$PCD_ABS:/data/scene.pcd:ro"
     -v "$ROOT/runtime:/opt/lidar-render/runtime:ro"
     -v "$ROOT/config:/opt/lidar-render/config:ro"
-    -v "$ROOT/docker/entrypoint.sh:/opt/lidar-render/docker/entrypoint.sh:ro"
+    -v "$ROBOKIT_REPO_ROOT/docker/entrypoint.sh:/opt/robokit/docker/entrypoint.sh:ro"
 )
 if [ -n "$PARAMS_ABS" ]; then
     DOCKER_ARGS+=(-v "$PARAMS_ABS:/opt/lidar-render/config/params.yaml:ro")
@@ -193,6 +215,7 @@ DOCKER_ARGS+=("$IMAGE" lidar /data/scene.pcd)
 docker "${DOCKER_ARGS[@]}"
 
 if [ "$DETACH" -eq 1 ]; then
+    robokit_hold_reservations "$NAME"
     echo "容器已在后台启动: $NAME"
     echo "查看日志: docker logs -f $NAME"
     echo "停止: bash $ROOT/scripts/stop.sh $NAME"
