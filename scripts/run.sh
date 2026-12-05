@@ -26,7 +26,17 @@ source "$ROOT/scripts/runtime/run_rerun_bridge.sh"
 
 usage() {
     cat >&2 <<'EOF'
-用法: bash scripts/run.sh --config FILE
+用法: bash scripts/run.sh --config FILE [覆盖参数]
+
+覆盖参数（优先于 YAML）:
+  --name NAME              容器名
+  --log-dir DIR            宿主日志目录
+  --ply PATH               GsplatRender 场景（相对当前目录）
+  --pcd PATH               LidarRender 点云（相对当前目录）
+  --odom-topic TOPIC       LidarRender 与 Rerun 的 odom 话题
+  --camera-odom-topic TOPIC  GsplatRender 的 odom 话题
+  --recording-id ID        Rerun recording id
+  --app ID                 Rerun application id
 
 配置字段:
   name               容器名，默认 robokit
@@ -46,6 +56,8 @@ EOF
 
 main() {
     local config_file=""
+    local arg_name="" arg_log_dir="" arg_ply="" arg_pcd=""
+    local arg_odom="" arg_camera_odom="" arg_recording_id="" arg_app=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --config)
@@ -53,12 +65,52 @@ main() {
                 config_file="$2"
                 shift 2
                 ;;
+            --name)
+                [ "$#" -ge 2 ] || { echo "错误: --name 需要参数" >&2; exit 2; }
+                arg_name="$2"
+                shift 2
+                ;;
+            --log-dir)
+                [ "$#" -ge 2 ] || { echo "错误: --log-dir 需要参数" >&2; exit 2; }
+                arg_log_dir="$2"
+                shift 2
+                ;;
+            --ply)
+                [ "$#" -ge 2 ] || { echo "错误: --ply 需要参数" >&2; exit 2; }
+                arg_ply="$2"
+                shift 2
+                ;;
+            --pcd)
+                [ "$#" -ge 2 ] || { echo "错误: --pcd 需要参数" >&2; exit 2; }
+                arg_pcd="$2"
+                shift 2
+                ;;
+            --odom-topic)
+                [ "$#" -ge 2 ] || { echo "错误: --odom-topic 需要参数" >&2; exit 2; }
+                arg_odom="$2"
+                shift 2
+                ;;
+            --camera-odom-topic)
+                [ "$#" -ge 2 ] || { echo "错误: --camera-odom-topic 需要参数" >&2; exit 2; }
+                arg_camera_odom="$2"
+                shift 2
+                ;;
+            --recording-id)
+                [ "$#" -ge 2 ] || { echo "错误: --recording-id 需要参数" >&2; exit 2; }
+                arg_recording_id="$2"
+                shift 2
+                ;;
+            --app)
+                [ "$#" -ge 2 ] || { echo "错误: --app 需要参数" >&2; exit 2; }
+                arg_app="$2"
+                shift 2
+                ;;
             -h|--help)
                 usage
                 exit 0
                 ;;
             *)
-                echo "错误: 未知参数 $1（只接受 --config FILE）" >&2
+                echo "错误: 未知参数 $1（只接受 --config 及覆盖参数）" >&2
                 usage
                 exit 2
                 ;;
@@ -74,10 +126,31 @@ main() {
     fi
     eval "$config_out"
 
-    NAME="$CFG_NAME"
+    # 命令行覆盖在 YAML 之后应用，read_config 的 unset 不会影响它们。
+    if [ -n "$arg_ply" ]; then
+        CFG_GS_PLY="$(realpath "$arg_ply")"
+    fi
+    if [ -n "$arg_pcd" ]; then
+        CFG_LIDAR_PCD="$(realpath "$arg_pcd")"
+    fi
+    if [ -n "$arg_odom" ]; then
+        CFG_LIDAR_ODOM_TOPIC="$arg_odom"
+        export ROBOKIT_RERUN_ODOM_TOPIC="$arg_odom"
+    fi
+    if [ -n "$arg_camera_odom" ]; then
+        CFG_GS_ODOM_TOPIC="$arg_camera_odom"
+    fi
+    if [ -n "$arg_recording_id" ]; then
+        export ROBOKIT_RERUN_RECORDING_ID="$arg_recording_id"
+    fi
+    if [ -n "$arg_app" ]; then
+        export ROBOKIT_RERUN_APP="$arg_app"
+    fi
+
+    NAME="${arg_name:-$CFG_NAME}"
     local detach="$CFG_DETACH"
     local toolbox="$CFG_TOOLBOX"
-    LOG_DIR="$CFG_LOG_DIR"
+    LOG_DIR="${arg_log_dir:-$CFG_LOG_DIR}"
 
     local run_gs=0 run_lidar=0 run_rerun=0 tool
     for tool in "${CFG_TOOLS[@]}"; do

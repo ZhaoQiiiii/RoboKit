@@ -1,8 +1,12 @@
 # RoboKit 运行配置示例
 #
 # 用法:
-#   bash scripts/run.sh --config configs/robokit.yaml
+#   bash scripts/run.sh --config configs/robokit.yaml \
+#       [--name NAME] [--log-dir DIR] [--ply PATH] [--pcd PATH] \
+#       [--odom-topic TOPIC] [--camera-odom-topic TOPIC] \
+#       [--recording-id ID] [--app ID]
 #
+# 命令行覆盖值优先于本文件；--ply/--pcd 的相对路径按调用目录解析。
 # 相对路径按本文件所在目录解析；绝对路径原样使用。
 # tools 缺省为 [gsplat, lidar, rerun]（三个全开）。
 
