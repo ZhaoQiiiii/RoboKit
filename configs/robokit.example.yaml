@@ -1,0 +1,38 @@
+# RoboKit 运行配置示例
+#
+# 用法:
+#   bash scripts/run.sh --config configs/robokit.yaml
+#
+# 相对路径按本文件所在目录解析；绝对路径原样使用。
+# tools 缺省为 [gsplat, lidar, rerun]（三个全开）。
+
+name: robokit
+detach: false
+# log_dir: logs/robokit
+# toolbox: true          # 在宿主机同时启动 3D Toolbox（需要 bun install）
+
+tools: [gsplat, lidar, rerun]
+
+gsplat:
+  ply: /path/to/scene.ply
+  odom_topic: /super/sim/lidar_slam/odom
+
+lidar:
+  pcd: /path/to/scene.pcd
+  odom_topic: /super/sim/lidar_slam/odom
+  local_topic: /super/sim/cloud_registered
+  global_topic: /super/sim/global_pc
+  # use_xvfb: true       # 没有 DISPLAY 时会自动开启
+
+rerun:
+  config: example        # 内置名称或宿主 YAML 路径
+  # url: rerun+http://127.0.0.1:9876/proxy
+  # serve: true
+  # port: 9880
+  # app: rerun-bridge
+  # entity_prefix: /world
+  # image_topic: /gsplat_render/camera0/color/image/compressed
+  # depth_topic: /gsplat_render/camera0/depth/image
+  # cloud_topics: [/super/sim/cloud_registered]
+  # odom_topic: /super/sim/lidar_slam/odom
+  # max_points: 20000

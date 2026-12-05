@@ -1,0 +1,6 @@
+gsplat>=1.5.3
+torch>=2.7.0
+numpy>=1.26.4
+scipy>=1.15.3
+plyfile
+PyYAML
