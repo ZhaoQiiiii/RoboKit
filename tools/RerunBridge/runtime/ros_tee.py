@@ -69,18 +69,29 @@ def compressed_image_frame(msg):
 
 def depth_image_frame(msg):
     encoding = getattr(msg, "encoding", "")
-    if encoding != "16UC1":
-        raise ValueError(f"unsupported depth encoding {encoding!r}")
     width = int(msg.width)
     height = int(msg.height)
     payload = bytes(msg.data)
-    if len(payload) != width * height * 2:
-        raise ValueError(
-            f"depth payload is {len(payload)} bytes, expected {width * height * 2}"
-        )
     header = _base_header(msg, "depth")
     header.update(width=width, height=height)
-    return header, payload
+    if encoding == "16UC1":
+        if len(payload) != width * height * 2:
+            raise ValueError(
+                f"depth payload is {len(payload)} bytes, expected {width * height * 2}"
+            )
+        return header, payload
+    if encoding == "32FC1":
+        if len(payload) != width * height * 4:
+            raise ValueError(
+                f"depth payload is {len(payload)} bytes, expected {width * height * 4}"
+            )
+        meters = np.frombuffer(payload, dtype="<f4")
+        valid = np.isfinite(meters) & (meters > 0.0)
+        millimetres = np.zeros(meters.shape, dtype=np.float32)
+        millimetres[valid] = meters[valid] * 1000.0
+        np.clip(millimetres, 0.0, 65535.0, out=millimetres)
+        return header, np.rint(millimetres).astype("<u2").tobytes()
+    raise ValueError(f"unsupported depth encoding {encoding!r}")
 
 
 def camera_info_frame(msg):

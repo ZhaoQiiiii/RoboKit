@@ -88,7 +88,36 @@ class TeeTest(unittest.TestCase):
         self.assertEqual(header["kind"], "depth")
         self.assertEqual((header["width"], header["height"]), (2, 2))
 
-    def test_depth_rejects_float_encoding(self):
+    def test_depth_converts_float_encoding(self):
+        msg = types.SimpleNamespace(
+            encoding="32FC1",
+            width=2,
+            height=2,
+            data=np.array([[0.0, 1.0], [2.5, np.nan]], dtype="<f4").tobytes(),
+            header=types.SimpleNamespace(
+                frame_id="camera0", stamp=types.SimpleNamespace(to_sec=lambda: 3.0)
+            ),
+        )
+        header, payload = depth_image_frame(msg)
+        self.assertEqual(header["kind"], "depth")
+        self.assertEqual((header["width"], header["height"]), (2, 2))
+        values = np.frombuffer(payload, dtype="<u2").reshape(2, 2)
+        np.testing.assert_array_equal(values, [[0, 1000], [2500, 0]])
+
+    def test_depth_rejects_unknown_encoding(self):
+        msg = types.SimpleNamespace(
+            encoding="64FC1",
+            width=1,
+            height=1,
+            data=b"\x00" * 8,
+            header=types.SimpleNamespace(
+                frame_id="camera0", stamp=types.SimpleNamespace(to_sec=lambda: 3.0)
+            ),
+        )
+        with self.assertRaises(ValueError):
+            depth_image_frame(msg)
+
+    def test_depth_rejects_float_payload_size(self):
         msg = types.SimpleNamespace(
             encoding="32FC1",
             width=2,
