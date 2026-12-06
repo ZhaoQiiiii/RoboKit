@@ -85,12 +85,14 @@ assert int(numpy.__version__.split('.')[0]) >= 2, numpy.__version__; \
 print('rerun deps ok', version('rerun-sdk'), 'numpy', numpy.__version__)"
 
 # =====================================================================
-# Stage 2: sensor builder —— C++ marsim_render + TCP renderers
+# Stage 2: sensor builder —— CUDA 12.8.1 devel + CMake >= 3.24
 # =====================================================================
-FROM ubuntu:20.04 AS lidar-builder
+FROM nvidia/cuda:12.8.1-devel-ubuntu20.04 AS lidar-builder
 
 ARG HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy
 ARG UBUNTU_MIRROR=mirrors.tuna.tsinghua.edu.cn
+ARG SENSOR_SIM_ENABLE_CUDA=ON
+ARG SENSOR_SIM_CUDA_ARCHITECTURES="75-real;80-real;86-real;89-real;90"
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -99,24 +101,26 @@ RUN sed -i "s|archive.ubuntu.com|${UBUNTU_MIRROR}|g; s|security.ubuntu.com|${UBU
     apt-get install -y --no-install-recommends \
       ca-certificates \
       build-essential \
-      cmake \
       pkg-config \
+      python3-pip \
       libeigen3-dev \
       libpcl-dev \
-      libopencv-dev \
-      libglfw3-dev \
       libyaml-cpp-dev \
-      libjsoncpp-dev \
-      libomp-dev \
-      libglvnd-dev \
-      libgl1-mesa-dev \
-      libegl1-mesa-dev && \
+      libjsoncpp-dev && \
+    pip3 install --no-cache-dir "cmake==3.28.3" && \
+    cmake --version && \
     rm -rf /var/lib/apt/lists/*
+
+# CMake >= 3.24 is required for CUDA language checks and architectures.
+RUN cmake --version | head -1 | grep -Eq 'version (3\.(2[4-9]|[3-9][0-9])|[4-9])'
 
 COPY tools/SensorSim /src/SensorSim
 RUN cmake -S /src/SensorSim -B /build \
       -DLIDAR_RENDER_ROOT_DIR=/opt/sensor-sim/marsim_render/ \
       -DSENSOR_SIM_SHADER_DIR=/opt/sensor-sim/config/shaders \
+      -DSENSOR_SIM_ENABLE_CUDA=${SENSOR_SIM_ENABLE_CUDA} \
+      "-DSENSOR_SIM_CUDA_ARCHITECTURES=${SENSOR_SIM_CUDA_ARCHITECTURES}" \
+      -DSENSOR_SIM_BUILD_OPENGL_REFERENCE=OFF \
       -DCMAKE_BUILD_TYPE=Release && \
     cmake --build /build -j"$(nproc)"
 
@@ -206,6 +210,7 @@ COPY tools/GsplatRender/README.md tools/GsplatRender/LICENSE ./
 
 COPY --from=lidar-builder /build/lidar_render_tcp /opt/sensor-sim/bin/lidar_render_tcp
 COPY --from=lidar-builder /build/sensor_sim_tcp /opt/sensor-sim/bin/sensor_sim_tcp
+COPY --from=lidar-builder /build/sensor_cuda_probe /opt/sensor-sim/bin/sensor_cuda_probe
 COPY tools/SensorSim/marsim_render/config/ /opt/sensor-sim/marsim_render/config/
 COPY tools/SensorSim/config/ /opt/sensor-sim/config/
 COPY tools/SensorSim/runtime/ /opt/sensor-sim/runtime/
