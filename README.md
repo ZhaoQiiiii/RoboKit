@@ -15,7 +15,7 @@ RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 W
 | `tools/GsplatRender/` | 3DGS 相机仿真：PLY → RGB/深度图（TCP + ROS bridge） |
 | `tools/SensorSim/` | SensorSim：LiDAR、针孔深度相机或两者；auto/cuda/cpu 后端，无显示运行；version 2 TCP + ROS bridge |
 | `tools/RerunBridge/` | 可选：把 Gsplat/Lidar 的 ROS 图像与点云转发到 Rerun |
-| `configs/` | 唯一用户配置目录：`robokit.example.yaml` + 每个工具一份 YAML |
+| `configs/` | 唯一用户配置目录：`base.yaml` + `overlays/` |
 | `scripts/build.sh` | 构建统一镜像 `robokit:latest` |
 | `scripts/run.sh` | 调度总脚本：解析参数并调用 `scripts/runtime/*.sh` |
 | `scripts/runtime/` | 各工具的独立启动脚本：`run_gsplat.sh` / `run_lidar.sh` / `run_sensorsim.sh` / `run_rerun_bridge.sh` / `run_3d_toolbox.sh` |
@@ -28,19 +28,23 @@ RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 W
 ### 传感器工具（Docker）
 
 ```bash
-bash scripts/build.sh
-cp configs/robokit.example.yaml configs/robokit.yaml   # 按需填写路径
-bash scripts/run.sh --config configs/robokit.yaml
+sudo apt install python3-yaml python3-jsonschema   # host 侧配置校验依赖
+bash scripts/build.sh                               # 从 base.yaml 生成镜像内默认工具配置
+# 编辑 configs/base.yaml：场景路径、tools、各工具 params
+bash scripts/run.sh --config configs/base.yaml
 ```
 
-- 唯一的命令行参数是 `--config FILE`，工具和路径全部写在 YAML 里；
+- 命令行入口是 `--config FILE`，可选 `--overlay FILE`（可重复）和
+  `--resolved-out DIR`；工具和路径全部写在 YAML 里；
+- `--config` 可以是完整配置，也可以是只写差异的 `extends: base.yaml` 覆盖文件；
 - `tools` 缺省为 `[gsplat, lidar, rerun]`（三个全开）；只想要部分工具时显式列出；
 - `gsplat.ply`：3DGS 场景；`lidar.pcd`：`.pcd` 或点云 `.ply`（启动时转成 binary PCD）；
-  启用对应工具时必填；`gsplat.config` / `lidar.config` 可选，分别默认
-  `configs/gsplat.yaml` / `configs/sensorsim.yaml`；
-- `sensorsim.pcd` / `sensorsim.config`：SensorSim 的场景（PCD 或点云 PLY）与传感器
-  YAML（`mode`、深度内参、外参、`lidar.marsim`）；启用 `sensorsim` 时必填，示例指向
-  `configs/sensorsim.yaml`；
+  启用对应工具时必填；
+- 工具内部参数放在各 section 的 `params:` 下，例如 `gsplat.params.render`、
+  `sensorsim.params.mode`、`rerun.params.streams`；`lidar` 未写 `params`/`config`
+  时复用 `sensorsim.params` 的 `lidar.marsim`；
+- `sensorsim.pcd` 启用 `sensorsim` 时必填；传感器配置用 `sensorsim.params`
+  （推荐）或 `sensorsim.config` 指向宿主 YAML；
 - `sensorsim` 与 `lidar` 同时启用时，传感器配置必须是 `depth` 模式且两者使用同一场景文件；
   否则会重复发布 `/super/sim/cloud_registered`，`read_config.py` 直接拒绝；
 - 相对路径按**配置文件所在目录**解析，也接受绝对路径；
@@ -52,26 +56,68 @@ bash scripts/run.sh --config configs/robokit.yaml
 - `toolbox: true` 在宿主机同时启动 3D Toolbox（需要先 `bun install`），它不进入容器；
 - 需要外部 ROS master 与 odom 源；ZeroAgent 主链路由仓库根目录的 `scripts/run.sh` 负责启动它们并调用本目录的脚本。
 
-配置字段示例见 `configs/robokit.example.yaml`。
+配置字段见 `configs/base.yaml`。
 
 ### 配置布局
 
-所有可编辑参数集中在 `configs/`，每个工具一份 YAML：
+所有用户可编辑参数集中在 `configs/`：一份基础配置 + 可选的 `extends` 覆盖文件。
 
 | 文件 | 内容 |
 |---|---|
-| `configs/robokit.example.yaml` | 运行组合：`tools`、场景路径、各工具 config 引用 |
-| `configs/gsplat.yaml` | GsplatRender 分辨率、发布频率、相机内参 |
-| `configs/sensorsim.yaml` | SensorSim `mode`、内外参、频率、`lidar.marsim`（原 marsim `params.yaml`） |
-| `configs/rerun.yaml` | RerunBridge `version`/`rerun`/`ros`/`streams` |
+| `configs/base.yaml` | 运行组合 + 各工具 `params`（Gsplat/SensorSim/Rerun） |
+| `configs/example.yaml` | 基于 `base.yaml` 的覆盖示例（`extends`） |
 
-- `gsplat.config` / `lidar.config` 可选；缺省分别使用 `configs/gsplat.yaml` /
-  `configs/sensorsim.yaml`。`sensorsim.config` 启用 `sensorsim` 时必填，示例指向
-  `configs/sensorsim.yaml`。
-- legacy `lidar` 与 SensorSim 共用 `configs/sensorsim.yaml` 的 `lidar.marsim`；
-  需要单独覆盖时在运行配置里设置 `lidar.config`。
-- `rerun.config` 若指向运行配置目录下已存在的文件（如 `rerun.yaml`），会挂载该宿主文件；
-  否则按镜像内置 profile 名（如 `example`）解析。
+`configs/gsplat.yaml`、`configs/sensorsim.yaml`、`configs/rerun.yaml` 已删除。
+镜像构建和独立工具入口需要的派生文件由 `scripts/lib/render_default_configs.py`
+从 `configs/base.yaml` 生成：
+
+- 镜像：`scripts/build.sh` 生成到 `docker/generated-configs/`（gitignore）；
+- 独立入口：生成到 `logs/configs/`（gitignore）。
+
+### 配置覆盖与校验
+
+```bash
+# 基础配置
+bash scripts/run.sh --config configs/base.yaml
+
+# 覆盖文件直接作为 --config（extends: base.yaml）
+bash scripts/run.sh --config configs/example.yaml
+
+# 还可以再叠加临时 overlay
+bash scripts/run.sh --config configs/example.yaml \
+    --overlay path/to/extra.yaml --resolved-out logs/robokit
+```
+
+- 覆盖文件用 `extends: base.yaml` 声明父配置，路径相对当前文件解析；
+  支持多层继承，循环继承会报错。
+- `--overlay FILE` 可重复；在 extends 链之后按出现顺序合并。map 深合并，
+  list/scalar 整体替换。
+- run 配置链底部必须包含 `profile: robokit`；覆盖文件和 overlay 不能修改该字段。
+- 未知字段、重复 YAML key、非法类型或端口都会在启动前报错；形如
+  `api_key`/`token`/`password` 的 secret 字段会被拒绝，请改用环境变量。
+- `--resolved-out DIR` 写入 `run_config.resolved.json` 和
+  `run_config.sources.json`（每个来源的 path + sha256）；未指定时若配置了
+  `log_dir` 则写到该目录，否则不落盘。
+- 工具节的 `overlays:` 在宿主侧合并为 `<tool>.resolved.yaml`，再把 resolved
+  路径挂载进容器；已知路径字段（`pcd`、`pcd_path`、`ply`、`config`、`scene`）
+  必须是绝对路径。`rerun.config` 使用镜像内置 profile 名时不能叠加 overlays。
+- 端口字段要么全部显式给出，要么全部留空/`auto`；只给一部分时，gsplat/lidar
+  会重新自动分配，sensorsim 会报缺少端口。
+- `extra_args` 目前仅 gsplat-only 模式生效；lidar/sensorsim 暂未接入容器入口。
+- 旧配置迁移：在文件顶部补上 `profile: robokit`，其余字段不变。
+
+```yaml
+profile: robokit
+```
+
+- 每个工具 section 三选一：`params:`（内嵌，推荐）、`config:`（宿主 YAML 路径）、
+  `overlays:`（对 `config` 做宿主侧合并）；`params` 不能与 `config`/`overlays` 同用。
+- `params` 会在宿主侧写成 `<tool>.resolved.yaml`，再把 resolved 文件挂进容器；
+  overlay 对 `params` 的修改直接通过 run 配置 overlay 完成。
+- legacy `lidar` 与 SensorSim 共用 `sensorsim.params` 的 `lidar.marsim`；
+  需要单独覆盖时设置 `lidar.params` 或 `lidar.config`。
+- `rerun.config` 仍可指向宿主文件或镜像内置 profile 名（如 `example`）；
+  用 `rerun.params` 时不能同时给 `config`/`overlays`。
 
 ### Rerun 可视化（可选）
 
@@ -85,14 +131,18 @@ Python 3.8 的 ROS tee，把渲染结果实时转发到 Rerun（单独调试时�
 ```yaml
 tools: [gsplat, lidar, rerun]
 rerun:
-  config: rerun.yaml
+  params:
+    version: 1
+    streams: []
 ```
 
 - 话题配置使用 `version` + `rerun` + `ros` + `streams`；完整字段、8 种流类型见
   `tools/RerunBridge/README.md`；旧平铺配置和环境变量仍支持 `topic@实体路径`；
-- `rerun.config` 接受内置名称（`example`）或宿主任意 YAML 路径；`rerun.*` 下的
-  `url`、`serve`、`port`、`app`、话题与频率等字段可逐项覆盖；`scripts/run_sim.sh` 直接传 `configs/rerun/<robot>.yaml`；
-- 默认模板是 `configs/rerun.yaml`，镜像内同时安装为 `example.yaml` 与 `rerun.yaml`；
+- `rerun.params` 是内嵌配置；也可用 `rerun.config` 指向内置名称（`example`）或
+  宿主任意 YAML 路径；`rerun.*` 下的 `url`、`serve`、`port`、`app`、话题与频率等
+  字段可逐项覆盖；
+- 默认模板来自 `configs/base.yaml` 的 `rerun.params`，镜像内同时安装为
+  `example.yaml` 与 `rerun.yaml`；
   ZeroAgent 的 `drone` / `quadruped` profile 在仓库根 `configs/rerun/`，不再放在
   RoboKit 子模块里；
 - 有配置时默认 `app=rerun-bridge`、`entity_prefix=/world`、`world_root=/world`；
@@ -162,7 +212,7 @@ tools/3D-Toolbox/scenes/<scene>/
 - TCP：`19080`（位姿）、`19081`（图像）；
 - ROS bridge：发布 `/gsplat_render/camera0/color/image`、`/gsplat_render/camera0/depth/image`
   等，订阅 odom（默认 `/super/sim/lidar_slam/odom`）；
-- 渲染参数在 `configs/gsplat.yaml`（分辨率、频率、内参）；
+- 渲染参数在 `configs/base.yaml` 的 `gsplat.params.render`（分辨率、频率、内参）；
 - 单独运行：`bash tools/GsplatRender/scripts/run.sh /path/scene.ply`。
 
 ### Legacy LiDAR（SensorSim lidar 模式）
@@ -174,8 +224,8 @@ tools/3D-Toolbox/scenes/<scene>/
 - TCP：`19082`（位姿）、`19083`（点云）；
 - ROS bridge：发布 `/super/sim/cloud_registered`（局部扫描）与 `/super/sim/global_pc`
   （整图，首个订阅者出现时发布一次），订阅 odom；
-- 默认参数：来自 `configs/sensorsim.yaml` 的 `lidar.marsim`，`lidar_type=3`（MID_360）、
-  `sensing_rate=10`、`sensing_horizon=10`；
+- 默认参数：来自 `configs/base.yaml` 的 `sensorsim.params.lidar.marsim`，
+  `lidar_type=3`（MID_360）、`sensing_rate=10`、`sensing_horizon=10`；
 - 单独运行：`bash tools/SensorSim/scripts/run.sh /path/scene.pcd`；
 - 3DGS PLY 也能转换，但只取高斯中心点、`intensity=0`，不是真正的表面地图；优先使用
   专用 PCD 或点云 PLY。
@@ -190,14 +240,14 @@ tools/3D-Toolbox/scenes/<scene>/
 
 ### SensorSim
 
-- 输入：PCD 世界地图或点云 PLY + `configs/sensorsim.yaml`；`mode: lidar|depth|both`；
+- 输入：PCD 世界地图或点云 PLY + `sensorsim.params`；`mode: lidar|depth|both`；
 - TCP：`19100`（pose）、`19101`（cloud）、`19102`（depth）；
 - 深度默认 `160x96`、`fx=fy=80`、`cx=79.5`、`cy=47.5`、`near/far=0.1/20`，
   `float32` 米制光轴 Z，NaN 表示无命中/盲区/超量程；
 - ROS bridge：`/sensor_sim/depth/image_raw`、`/sensor_sim/depth/camera_info`，
   以及原 SUPER 点云话题；发布 `body_frame -> depth_optical` 静态 TF；
 - 单独运行：`bash tools/SensorSim/scripts/run.sh --sensor-config
-  configs/sensorsim.yaml /path/scene.pcd`；
+  logs/configs/sensorsim.yaml /path/scene.pcd`（该文件由 base.yaml 生成）；
 
 SensorSim 与 legacy LiDAR 同时启用时，传感器配置必须是 `mode: depth`，且两者使用同一张
 PCD；`read_config.py` 会在检测到重复的 `/super/sim/cloud_registered` 发布时拒绝启动。
@@ -222,28 +272,30 @@ PCD；`read_config.py` 会在检测到重复的 `/super/sim/cloud_registered` �
 
 | 脚本 | 职责 |
 |---|---|
-| `scripts/run.sh` | 唯一入口：`--config` 读 YAML，按 Rerun→Gsplat→Lidar/SensorSim 调用各工具的参数构建函数，发**一条** `docker run` |
+| `scripts/run.sh` | 唯一入口：`--config`/`--overlay`/`--resolved-out` 读 YAML，按 Rerun→Gsplat→Lidar/SensorSim 调用各工具的参数构建函数，发**一条** `docker run` |
 | `run_common.sh` | 公共函数：`ROBOKIT_ROOT`、端口库、docker/镜像检查、DISPLAY/`ROS_MASTER_URI`、日志挂载 |
 | `run_gsplat.sh` | `gsplat_prepare_args`（场景挂载、端口、odom）；单独运行时自己起一个容器 |
 | `run_lidar.sh` | `lidar_prepare_args`（场景挂载、端口、话题、Xvfb）；单独运行时自己起一个容器 |
 | `run_sensorsim.sh` | `sensorsim_prepare_args`（场景/传感器配置挂载、19100 端口组、话题、Xvfb）；单独运行时自己起一个容器 |
 | `run_rerun_bridge.sh` | `rerun_prepare_args`（配置解析、`ROBOKIT_RERUN_*`、预留 19084）；单独运行时自己起一个容器 |
 | `run_3d_toolbox.sh` | 在宿主机运行编辑器（`bun run dev`），不参与容器参数 |
-| `configs/` | `gsplat.yaml` / `sensorsim.yaml` / `rerun.yaml`，由 `run.sh` 与各 `run_*.sh` 挂载或传给 entrypoint |
+| `configs/` | 唯一基础配置 `base.yaml` + `overlays/`；工具派生文件由 `render_default_configs.py` 生成 |
 
-**最终容器效果**：`bash scripts/run.sh --config robokit.yaml` 只创建一个名为 `name`
+**最终容器效果**：`bash scripts/run.sh --config base.yaml` 只创建一个名为 `name`
 （默认 `robokit`）的容器；容器内 dispatcher 按 `tools` 启动 `gsplat` / `lidar` / `both` /
 `sensorsim` / `rerun`，启用 Rerun 时通过 `ROBOKIT_RERUN=1` 叠加。日志写到 `log_dir` 下的
 `gsplat_renderer.log`、`lidar_render.log`、`sensorsim_render.log`、
 `sensorsim_bridge.log`、`rerun_bridge.log`。3D Toolbox 是宿主进程，与容器并行，不占容器名额。
 
-宿主 `tools/*/runtime`、`configs/` 与 `docker/entrypoint.sh` 在单工具调试入口中
-仍会挂载进容器，修改后重启容器即可生效，不需要重新构建镜像。
+宿主 `tools/*/runtime`、`configs/base.yaml` 与 `docker/entrypoint.sh` 在单工具
+调试入口中仍会挂载进容器，修改后重启容器即可生效，不需要重新构建镜像。
 
 ## 镜像构建
 
-`bash scripts/build.sh` 等价于 `docker build -f docker/Dockerfile -t robokit:latest .`，
-并处理构建代理与 Ubuntu/ROS 镜像源。Dockerfile 分四个阶段：
+`bash scripts/build.sh` 先从 `configs/base.yaml` 生成
+`docker/generated-configs/{gsplat,sensorsim,rerun}.yaml`，再执行
+`docker build -f docker/Dockerfile -t robokit:latest .`，并处理构建代理与镜像源。
+Dockerfile 分四个阶段：
 
 | 阶段 | 基础镜像 | 作用 |
 |---|---|---|
@@ -295,6 +347,12 @@ logs/                 # 运行日志
 ## 测试与验证
 
 ```bash
+# YAML 配置层（loader / schema / overlay / resolved 输出）
+python3 -m unittest discover -s scripts/tests -v
+
+# run.sh 启动契约（fake docker）
+bash tools/RerunBridge/tests/test_launch.sh
+
 # 编辑器
 cd tools/3D-Toolbox
 bunx tsc -p frontend --noEmit

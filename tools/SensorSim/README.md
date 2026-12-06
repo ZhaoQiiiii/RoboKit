@@ -40,9 +40,10 @@ ROS odom ──► sensor_ros_bridge.py ──TCP pose v2──► sensor_sim_tc
 
 ### SensorSim v2
 
-- `sensor_sim_tcp --pcd_file PATH --config_file configs/sensorsim.yaml`（PATH 为 PCD 或点云 PLY）
-  [--host 127.0.0.1] [--pose_port 19100] [--cloud_port 19101]
-  [--depth_port 19102]`，`mode` 从 `configs/sensorsim.yaml` 读取
+- `sensor_sim_tcp --pcd_file PATH --config_file logs/configs/sensorsim.yaml`
+  （PATH 为 PCD 或点云 PLY；配置由 `configs/base.yaml` 的 `sensorsim.params`
+  生成）[--host 127.0.0.1] [--pose_port 19100] [--cloud_port 19101]
+  [--depth_port 19102]`，`mode` 从该配置读取
   （`lidar` / `depth` / `both`）。
 - PLY 只接受点云 PLY（`x/y/z`，可选 `intensity`）；3DGS 高斯 PLY 会被明确拒绝。
 - 深度默认 `160x96`、`fx=fy=80`、`cx=79.5`、`cy=47.5`、`near=0.1`、`far=20`，
@@ -53,7 +54,7 @@ ROS odom ──► sensor_ros_bridge.py ──TCP pose v2──► sensor_sim_tc
 - `SensorClient(host, pose_port, cloud_port=None, depth_port=None,
   world_frame="world", body_frame="base_link")` 提供 `send_pose`、
   `receive_depth`、`receive_cloud`、`close`，不依赖 ROS，也不创建后台线程。
-- `sensor_ros_bridge.py --config_file configs/sensorsim.yaml` 订阅
+- `sensor_ros_bridge.py --config_file logs/configs/sensorsim.yaml` 订阅
   `/super/sim/lidar_slam/odom`，校验 `header.frame_id` / `child_frame_id`，
   发布 `body_frame -> depth_optical` 静态 TF；不重复发布上游动态 TF。
   默认话题为 `/sensor_sim/depth/image_raw`、`/sensor_sim/depth/camera_info`、
@@ -89,7 +90,7 @@ bash tools/SensorSim/scripts/run.sh /path/to/scene.pcd
 SensorSim v2（深度/双传感器）：
 
 ```bash
-bash tools/SensorSim/scripts/run.sh --sensor-config configs/sensorsim.yaml /path/to/scene.pcd
+bash tools/SensorSim/scripts/run.sh --sensor-config logs/configs/sensorsim.yaml /path/to/scene.pcd
 ```
 
 RoboKit 统一入口下可用 `tools: [sensorsim]` 与
@@ -100,7 +101,7 @@ RoboKit 统一入口下可用 `tools: [sensorsim]` 与
 
 ## 计算后端（auto / cuda / cpu）
 
-`configs/sensorsim.yaml` 的 `compute` 段选择后端：
+`configs/base.yaml` 中 `sensorsim.params.compute` 选择后端：
 
 ```yaml
 compute:
@@ -143,10 +144,10 @@ kernel / 同步探测。CPU-only 二进制不链接 cudart/GLFW/GLAD。
 无显示冒烟：
 
 ```bash
-bash tests/smoke_backends.sh --backend auto --map PATH --config configs/sensorsim.yaml
-bash tests/smoke_backends.sh --backend cpu  --map PATH --config configs/sensorsim.yaml
+bash tests/smoke_backends.sh --backend auto --map PATH
+bash tests/smoke_backends.sh --backend cpu  --map PATH
 # 无 GPU 时强制 cuda 会明确失败
-bash tests/smoke_backends.sh --backend cuda --map PATH --config configs/sensorsim.yaml
+bash tests/smoke_backends.sh --backend cuda --map PATH
 ```
 
 基准与回归结果见主仓库
@@ -154,7 +155,8 @@ bash tests/smoke_backends.sh --backend cuda --map PATH --config configs/sensorsi
 
 ## 配置
 
-`configs/sensorsim.yaml` 是唯一的传感器配置，`lidar.marsim` 内联原来的
+`configs/base.yaml` 的 `sensorsim.params` 是唯一的传感器配置来源（运行时可
+生成到 `logs/configs/sensorsim.yaml`），`lidar.marsim` 内联原来的
 `marsim_render` 感知参数；默认 `lidar_type: 3`（MID_360）、`polar_resolution: 0.2`、
 `vertical_fov: 105`、`sensing_rate: 10`。legacy `lidar.config` 路径仍可指向一份扁平
 params YAML，与 `lidar.marsim` 二选一。
