@@ -10,6 +10,7 @@
 #   --name NAME       容器名，默认 robokit-gsplat
 #   --ply FILE        PLY 场景（必填）
 #   --odom-topic T    GsplatRender 订阅的 odom 话题，默认 /super/sim/lidar_slam/odom
+#   --config FILE     渲染参数 YAML（默认 configs/gsplat.yaml）
 #   --log-dir DIR     宿主日志目录；设置后写 gsplat_renderer.log
 #   -d, --detach      后台运行；默认前台运行且退出后删除容器
 #   -- ARGS...        其余参数原样传给 gsplat_render_tcp.py
@@ -22,6 +23,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/run_common.sh"
 NAME="robokit-gsplat"
 PLY_FILE=""
 ODOM_TOPIC="/super/sim/lidar_slam/odom"
+CONFIG_FILE=""
 LOG_DIR=""
 DETACH=0
 RENDERER_ARGS=()
@@ -34,6 +36,7 @@ usage() {
   --name NAME       容器名，默认 robokit-gsplat
   --ply FILE        PLY 场景（必填）
   --odom-topic T    odom 话题，默认 /super/sim/lidar_slam/odom
+  --config FILE     渲染参数 YAML（默认 configs/gsplat.yaml）
   --log-dir DIR     宿主日志目录；设置后写 gsplat_renderer.log
   -d, --detach      后台运行
   -- ARGS...        其余参数原样传给 gsplat_render_tcp.py
@@ -47,8 +50,16 @@ gsplat_prepare_args() {
     local ply_abs="$1"
     local odom_topic="$2"
     local mount_code="$3"
+    local config_abs="${4:-}"
 
     [ -f "$ply_abs" ] || die "PLY 文件不存在: $ply_abs"
+
+    if [ -z "$config_abs" ] && [ -f "$ROBOKIT_ROOT/configs/gsplat.yaml" ]; then
+        config_abs="$ROBOKIT_ROOT/configs/gsplat.yaml"
+    fi
+    if [ -n "$config_abs" ]; then
+        [ -f "$config_abs" ] || die "Gsplat 配置不存在: $config_abs"
+    fi
 
     # 端口是 renderer ↔ bridge 的内部通道；默认端口被占用时自动顺延。
     if [ -z "${GSPLAT_POSE_PORT:-}" ] || [ -z "${GSPLAT_FRAME_PORT:-}" ]; then
@@ -65,10 +76,14 @@ gsplat_prepare_args() {
         -e "GSPLAT_ODOM_TOPIC=$odom_topic"
         -v "$ply_abs:/data/scene.ply:ro"
     )
+    if [ -n "$config_abs" ]; then
+        GS_ARGS+=(
+            -v "$config_abs:/opt/gsplat-render/config/params.yaml:ro"
+        )
+    fi
     if [ "$mount_code" -eq 1 ]; then
         GS_ARGS+=(
             -v "$ROBOKIT_ROOT/tools/GsplatRender/runtime:/opt/gsplat-render/runtime:ro"
-            -v "$ROBOKIT_ROOT/tools/GsplatRender/config:/opt/gsplat-render/config:ro"
             -v "$ROBOKIT_ROOT/docker/entrypoint.sh:/opt/robokit/docker/entrypoint.sh:ro"
         )
     fi
@@ -90,6 +105,11 @@ main() {
             --odom-topic)
                 [ "$#" -ge 2 ] || die "--odom-topic 需要参数"
                 ODOM_TOPIC="$2"
+                shift 2
+                ;;
+            --config)
+                [ "$#" -ge 2 ] || die "--config 需要参数"
+                CONFIG_FILE="$2"
                 shift 2
                 ;;
             --log-dir)
@@ -119,12 +139,18 @@ main() {
 
     [ -n "$PLY_FILE" ] || { usage; exit 2; }
 
+    local config_abs=""
+    if [ -n "$CONFIG_FILE" ]; then
+        [ -f "$CONFIG_FILE" ] || die "Gsplat 配置不存在: $CONFIG_FILE"
+        config_abs="$(realpath "$CONFIG_FILE")"
+    fi
+
     require_docker
     require_image
     common_container_args
     log_mount_args
 
-    gsplat_prepare_args "$(realpath "$PLY_FILE")" "$ODOM_TOPIC" 1
+    gsplat_prepare_args "$(realpath "$PLY_FILE")" "$ODOM_TOPIC" 1 "$config_abs"
 
     local -a args=(
         --gpus all

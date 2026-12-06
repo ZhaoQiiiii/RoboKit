@@ -22,6 +22,7 @@ TOOLBOX_PID=""
 source "$ROOT/scripts/runtime/run_common.sh"
 source "$ROOT/scripts/runtime/run_gsplat.sh"
 source "$ROOT/scripts/runtime/run_lidar.sh"
+source "$ROOT/scripts/runtime/run_sensorsim.sh"
 source "$ROOT/scripts/runtime/run_rerun_bridge.sh"
 
 usage() {
@@ -32,12 +33,17 @@ usage() {
   name               容器名，默认 robokit
   detach             是否后台运行，默认 false
   toolbox            是否在宿主机同时启动 3D Toolbox，默认 false
-  tools              要启动的工具，默认 [gsplat, lidar, rerun]
+  tools              要启动的工具：[gsplat, lidar, rerun, sensorsim]，默认 [gsplat, lidar, rerun]
   log_dir            宿主日志目录（可选）
   gsplat.ply         PLY 场景（启用 gsplat 时必填）
+  gsplat.config      Gsplat 渲染参数（可选，默认 configs/gsplat.yaml）
   gsplat.odom_topic  odom 话题（可选）
   lidar.pcd          PCD 或点云 PLY（启用 lidar 时必填）
+  lidar.config       legacy lidar 的 marsim 配置（可选，默认 configs/sensorsim.yaml）
   lidar.*            odom_topic / local_topic / global_topic / use_xvfb
+  sensorsim.pcd      PCD 或点云 PLY（启用 sensorsim 时必填）
+  sensorsim.config   传感器 YAML（启用 sensorsim 时必填，示例为 configs/sensorsim.yaml）
+  sensorsim.use_xvfb 没有 DISPLAY 时用 xvfb-run
   rerun.*            配置名或路径，以及对应话题/频率覆盖值
 
 相对路径按配置文件所在目录解析。示例见 configs/robokit.example.yaml。
@@ -79,16 +85,17 @@ main() {
     local toolbox="$CFG_TOOLBOX"
     LOG_DIR="$CFG_LOG_DIR"
 
-    local run_gs=0 run_lidar=0 run_rerun=0 tool
+    local run_gs=0 run_lidar=0 run_rerun=0 run_sensorsim=0 tool
     for tool in "${CFG_TOOLS[@]}"; do
         case "$tool" in
             gsplat) run_gs=1 ;;
             lidar) run_lidar=1 ;;
             rerun) run_rerun=1 ;;
+            sensorsim) run_sensorsim=1 ;;
         esac
     done
 
-    local ply_file="" pcd_file=""
+    local ply_file="" pcd_file="" sensor_pcd="" sensor_config=""
     if [ "$run_gs" -eq 1 ]; then
         ply_file="$CFG_GS_PLY"
         [ -f "$ply_file" ] || die "PLY 文件不存在: $ply_file"
@@ -96,6 +103,16 @@ main() {
     if [ "$run_lidar" -eq 1 ]; then
         pcd_file="$CFG_LIDAR_PCD"
         [ -f "$pcd_file" ] || die "PCD 文件不存在: $pcd_file"
+    fi
+    if [ "$run_sensorsim" -eq 1 ]; then
+        sensor_pcd="$CFG_SENSORSIM_PCD"
+        sensor_config="$CFG_SENSORSIM_CONFIG"
+        [ -f "$sensor_pcd" ] || die "SensorSim PCD 不存在: $sensor_pcd"
+        [ -f "$sensor_config" ] || die "传感器配置不存在: $sensor_config"
+        if [ "$run_lidar" -eq 1 ]; then
+            [ "$(realpath "$pcd_file")" = "$(realpath "$sensor_pcd")" ] \
+                || die "同时启用 lidar 与 sensorsim 时要求 lidar.pcd 与 sensorsim.pcd 相同"
+        fi
     fi
 
     local odom_topic="${CFG_GS_ODOM_TOPIC:-/super/sim/lidar_slam/odom}"
@@ -109,7 +126,8 @@ main() {
     fi
 
     # 3D Toolbox 在宿主机运行；只有渲染器或 Rerun 需要容器。
-    if [ "$run_gs" -eq 0 ] && [ "$run_lidar" -eq 0 ] && [ "$run_rerun" -eq 0 ]; then
+    if [ "$run_gs" -eq 0 ] && [ "$run_lidar" -eq 0 ] && \
+       [ "$run_rerun" -eq 0 ] && [ "$run_sensorsim" -eq 0 ]; then
         if [ "$detach" -eq 1 ]; then
             exec bash "$ROOT/scripts/runtime/run_3d_toolbox.sh" "${toolbox_args[@]}" -d
         fi
@@ -128,30 +146,53 @@ main() {
     RERUN_ARGS=()
     GS_ARGS=()
     LIDAR_ARGS=()
+    SENSORSIM_ARGS=()
     if [ "$run_rerun" -eq 1 ]; then
         rerun_prepare_args "${ROBOKIT_RERUN_CONFIG:-}" || die "Rerun 配置或 19084 端口不可用"
     fi
     if [ "$run_gs" -eq 1 ]; then
-        gsplat_prepare_args "$(realpath "$ply_file")" "$odom_topic" 0
+        gsplat_prepare_args "$(realpath "$ply_file")" "$odom_topic" 0 "$CFG_GS_CONFIG"
     fi
     if [ "$run_lidar" -eq 1 ]; then
         local use_xvfb="$CFG_LIDAR_USE_XVFB"
         if [ -z "${DISPLAY:-}" ]; then
             use_xvfb=1
         fi
+        local mount_lidar_pcd=1
+        [ "$run_sensorsim" -eq 1 ] && mount_lidar_pcd=0
         lidar_prepare_args "$(realpath "$pcd_file")" "$lidar_odom" "$lidar_local" \
-            "$lidar_global" "$use_xvfb" 0
+            "$lidar_global" "$use_xvfb" 0 "$mount_lidar_pcd" "$CFG_LIDAR_CONFIG"
+    fi
+    if [ "$run_sensorsim" -eq 1 ]; then
+        local sensor_xvfb="$CFG_SENSORSIM_USE_XVFB"
+        if [ -z "${DISPLAY:-}" ]; then
+            sensor_xvfb=1
+        fi
+        sensorsim_prepare_args "$(realpath "$sensor_pcd")" \
+            "$(realpath "$sensor_config")" "$lidar_odom" "$lidar_local" \
+            "$lidar_global" "/sensor_sim/depth/image_raw" \
+            "/sensor_sim/depth/camera_info" "$sensor_xvfb" 0
+        if [ "$run_lidar" -eq 1 ]; then
+            SENSORSIM_ARGS+=(-e "SENSORSIM_WITH_LEGACY_LIDAR=1")
+        fi
+        if [ "$run_gs" -eq 1 ]; then
+            SENSORSIM_ARGS+=(-e "SENSORSIM_PLY_FILE=/data/scene.ply")
+        fi
     fi
 
     common_container_args
     log_mount_args
 
     local -a args=(--rm "${COMMON_ARGS[@]}" "${LOG_ARGS[@]}")
-    if [ "$run_gs" -eq 1 ] || [ "$run_lidar" -eq 1 ]; then
+    if [ "$run_gs" -eq 1 ] || [ "$run_lidar" -eq 1 ] || [ "$run_sensorsim" -eq 1 ]; then
         args+=(--gpus all)
     fi
-    args+=("${RERUN_ARGS[@]}" "${GS_ARGS[@]}" "${LIDAR_ARGS[@]}" --name "$NAME" "$IMAGE")
-    if [ "$run_gs" -eq 1 ] && [ "$run_lidar" -eq 1 ]; then
+    args+=("${RERUN_ARGS[@]}" "${GS_ARGS[@]}" "${LIDAR_ARGS[@]}" \
+           "${SENSORSIM_ARGS[@]}" --name "$NAME" "$IMAGE")
+    if [ "$run_sensorsim" -eq 1 ]; then
+        args+=(sensorsim /data/scene.pcd \
+               "/data/sensor-config/$(basename "$sensor_config")")
+    elif [ "$run_gs" -eq 1 ] && [ "$run_lidar" -eq 1 ]; then
         args+=(both /data/scene.ply /data/scene.pcd)
     elif [ "$run_gs" -eq 1 ]; then
         args+=(gsplat /data/scene.ply)

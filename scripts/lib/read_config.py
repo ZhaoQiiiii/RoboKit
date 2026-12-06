@@ -15,8 +15,8 @@ try:
 except ImportError:  # pragma: no cover - environment check
     sys.exit("错误: 缺少 PyYAML；请安装 python3-yaml 或 pip install pyyaml")
 
-ALLOWED_TOOLS = ("gsplat", "lidar", "rerun")
-DEFAULT_TOOLS = list(ALLOWED_TOOLS)
+ALLOWED_TOOLS = ("gsplat", "lidar", "rerun", "sensorsim")
+DEFAULT_TOOLS = ["gsplat", "lidar", "rerun"]
 
 
 def fail(message):
@@ -76,12 +76,31 @@ def resolve_path(value, base):
 
 
 def resolve_rerun_config(value, base):
-    """Built-in profile names stay as-is; path-like values resolve."""
+    """Existing files become host paths; bare names stay image profiles."""
     if not value:
         return ""
+    resolved = resolve_path(value, base)
+    if os.path.isfile(resolved):
+        return resolved
     if os.path.isabs(value) or "/" in value or value.startswith("."):
-        return resolve_path(value, base)
+        return resolved
     return value
+
+
+def load_sensor_mode(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = yaml.safe_load(handle)
+    except OSError as error:
+        fail("无法读取 sensorsim.config %s: %s" % (path, error))
+    except yaml.YAMLError as error:
+        fail("sensorsim.config 不是合法 YAML: %s" % error)
+    if not isinstance(data, dict):
+        fail("sensorsim.config 顶层必须是映射")
+    mode = data.get("mode")
+    if mode not in ("lidar", "depth", "both"):
+        fail("sensorsim.config mode 必须是 lidar/depth/both: %r" % (mode,))
+    return mode
 
 
 def emit(name, value):
@@ -120,13 +139,28 @@ def main():
     gsplat = section(data, "gsplat")
     lidar = section(data, "lidar")
     rerun = section(data, "rerun")
+    sensorsim = section(data, "sensorsim")
 
     gs_ply = text(gsplat.get("ply"), "gsplat.ply", required="gsplat" in tools)
+    gs_config = text(gsplat.get("config"), "gsplat.config")
     gs_odom = text(gsplat.get("odom_topic"), "gsplat.odom_topic")
     ld_pcd = text(lidar.get("pcd"), "lidar.pcd", required="lidar" in tools)
+    ld_config = text(lidar.get("config"), "lidar.config")
     ld_odom = text(lidar.get("odom_topic"), "lidar.odom_topic")
     ld_local = text(lidar.get("local_topic"), "lidar.local_topic")
     ld_global = text(lidar.get("global_topic"), "lidar.global_topic")
+
+    sm_pcd = text(sensorsim.get("pcd"), "sensorsim.pcd",
+                  required="sensorsim" in tools)
+    sm_config = text(sensorsim.get("config"), "sensorsim.config",
+                     required="sensorsim" in tools)
+    sm_config_path = resolve_path(sm_config, base)
+    sm_mode = ""
+    if "sensorsim" in tools:
+        sm_mode = load_sensor_mode(sm_config_path)
+        if "lidar" in tools and sm_mode in ("lidar", "both"):
+            fail("tools 同时启用 lidar 与 sensorsim，且 sensorsim.mode=%s "
+                 "会重复发布 /super/sim/cloud_registered" % sm_mode)
 
     emit("CFG_NAME", text(data.get("name"), "name") or "robokit")
     emit("CFG_DETACH", "1" if flag(data.get("detach"), "detach") else "0")
@@ -135,13 +169,21 @@ def main():
     emit("CFG_LOG_DIR", resolve_path(text(data.get("log_dir"), "log_dir"), base))
 
     emit("CFG_GS_PLY", resolve_path(gs_ply, base))
+    emit("CFG_GS_CONFIG", resolve_path(gs_config, base))
     emit("CFG_GS_ODOM_TOPIC", gs_odom)
 
     emit("CFG_LIDAR_PCD", resolve_path(ld_pcd, base))
+    emit("CFG_LIDAR_CONFIG", resolve_path(ld_config, base))
     emit("CFG_LIDAR_ODOM_TOPIC", ld_odom)
     emit("CFG_LIDAR_LOCAL_TOPIC", ld_local)
     emit("CFG_LIDAR_GLOBAL_TOPIC", ld_global)
     emit("CFG_LIDAR_USE_XVFB", "1" if flag(lidar.get("use_xvfb"), "lidar.use_xvfb") else "0")
+
+    emit("CFG_SENSORSIM_PCD", resolve_path(sm_pcd, base))
+    emit("CFG_SENSORSIM_CONFIG", sm_config_path)
+    emit("CFG_SENSORSIM_MODE", sm_mode)
+    emit("CFG_SENSORSIM_USE_XVFB",
+         "1" if flag(sensorsim.get("use_xvfb"), "sensorsim.use_xvfb") else "0")
 
     # Rerun overrides are emitted as exported ROBOKIT_RERUN_* variables so the
     # runtime builder can turn them into -e flags. Unset first to keep host

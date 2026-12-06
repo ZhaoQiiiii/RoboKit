@@ -1,6 +1,6 @@
 #!/bin/bash
-# 构建统一镜像 robokit:latest（含 GsplatRender 与 LidarRender）。
+# 兼容入口：LidarRender 已迁移到 tools/SensorSim。
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-exec bash "$ROOT/../../scripts/build.sh" "$@"
+SENSOR_SIM="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../SensorSim" && pwd)"
+exec bash "$SENSOR_SIM/scripts/build.sh" "$@"

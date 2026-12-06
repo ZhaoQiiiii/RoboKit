@@ -85,7 +85,7 @@ assert int(numpy.__version__.split('.')[0]) >= 2, numpy.__version__; \
 print('rerun deps ok', version('rerun-sdk'), 'numpy', numpy.__version__)"
 
 # =====================================================================
-# Stage 2: lidar builder —— C++ marsim_render + TCP renderer
+# Stage 2: sensor builder —— C++ marsim_render + TCP renderers
 # =====================================================================
 FROM ubuntu:20.04 AS lidar-builder
 
@@ -113,9 +113,10 @@ RUN sed -i "s|archive.ubuntu.com|${UBUNTU_MIRROR}|g; s|security.ubuntu.com|${UBU
       libegl1-mesa-dev && \
     rm -rf /var/lib/apt/lists/*
 
-COPY tools/LidarRender /src/LidarRender
-RUN cmake -S /src/LidarRender -B /build \
-      -DLIDAR_RENDER_ROOT_DIR=/opt/lidar-render/marsim_render/ \
+COPY tools/SensorSim /src/SensorSim
+RUN cmake -S /src/SensorSim -B /build \
+      -DLIDAR_RENDER_ROOT_DIR=/opt/sensor-sim/marsim_render/ \
+      -DSENSOR_SIM_SHADER_DIR=/opt/sensor-sim/config/shaders \
       -DCMAKE_BUILD_TYPE=Release && \
     cmake --build /build -j"$(nproc)"
 
@@ -147,6 +148,7 @@ RUN sed -i "s|archive.ubuntu.com|${UBUNTU_MIRROR}|g; s|security.ubuntu.com|${UBU
       curl \
       python3 \
       python3-numpy \
+      python3-yaml \
       libgomp1 && \
     rm -rf /var/lib/apt/lists/*
 
@@ -159,13 +161,14 @@ RUN (apt-key adv --keyserver 'hkp://keyserver.ubuntu.com:80' \
     apt-get update && \
     apt-get install -y --no-install-recommends \
       ros-noetic-ros-base \
-      ros-noetic-cv-bridge && \
+      ros-noetic-cv-bridge \
+      ros-noetic-tf2-ros && \
     rm -rf /var/lib/apt/lists/*
 
 RUN /bin/bash -c 'source /opt/ros/noetic/setup.bash && \
     /usr/bin/python3 -c "import rospy, cv_bridge; from sensor_msgs.msg import Image; from nav_msgs.msg import Odometry; print(\"bridge deps ok\")"'
 
-# LidarRender 的 C++ 渲染与全局点云 PCD 解析依赖。
+# SensorSim（LiDAR + 深度）的 C++ 渲染与全局点云 PCD 解析依赖。
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       libpcl-dev \
@@ -197,22 +200,28 @@ COPY --from=gsplat-builder /opt/rerun-venv /opt/rerun-venv
 
 WORKDIR /opt/gsplat-render
 COPY tools/GsplatRender/runtime/ ./runtime/
-COPY tools/GsplatRender/config/ ./config/
+COPY configs/gsplat.yaml ./config/params.yaml
 COPY tools/GsplatRender/scripts/ ./scripts/
 COPY tools/GsplatRender/README.md tools/GsplatRender/LICENSE ./
 
-COPY --from=lidar-builder /build/lidar_render_tcp /opt/lidar-render/bin/lidar_render_tcp
-COPY tools/LidarRender/marsim_render/config/ /opt/lidar-render/marsim_render/config/
-COPY tools/LidarRender/config/ /opt/lidar-render/config/
-COPY tools/LidarRender/runtime/ /opt/lidar-render/runtime/
-COPY tools/LidarRender/README.md tools/LidarRender/README-SOURCE.md /opt/lidar-render/
+COPY --from=lidar-builder /build/lidar_render_tcp /opt/sensor-sim/bin/lidar_render_tcp
+COPY --from=lidar-builder /build/sensor_sim_tcp /opt/sensor-sim/bin/sensor_sim_tcp
+COPY tools/SensorSim/marsim_render/config/ /opt/sensor-sim/marsim_render/config/
+COPY tools/SensorSim/config/ /opt/sensor-sim/config/
+COPY tools/SensorSim/runtime/ /opt/sensor-sim/runtime/
+COPY tools/SensorSim/README.md tools/SensorSim/README-SOURCE.md /opt/sensor-sim/
+COPY configs/ /opt/robokit/config/
+# 旧路径保留为兼容链接；entrypoint 与旧脚本仍可访问 /opt/lidar-render。
+RUN ln -sfn /opt/sensor-sim /opt/lidar-render
 
 COPY tools/RerunBridge /opt/rerun-bridge
+COPY configs/rerun.yaml /opt/rerun-bridge/config/example.yaml
+COPY configs/rerun.yaml /opt/rerun-bridge/config/rerun.yaml
 COPY docker/entrypoint.sh /opt/robokit/docker/entrypoint.sh
 # 渲染器直接调用时用它分配空闲端口。
 COPY scripts/lib/port_alloc.sh /opt/robokit/scripts/lib/port_alloc.sh
 RUN chmod 0755 /opt/robokit/docker/entrypoint.sh
 
-EXPOSE 19080 19081 19082 19083
+EXPOSE 19080 19081 19082 19083 19100 19101 19102
 ENTRYPOINT ["/opt/robokit/docker/entrypoint.sh"]
 CMD ["gsplat", "/data/scene.ply"]

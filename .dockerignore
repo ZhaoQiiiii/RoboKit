@@ -3,6 +3,6 @@
 **/*.pyc
 **/build
 tools/3D-Toolbox
-tools/LidarRender/tests/data
+tools/SensorSim/tests/data
 scenes
 logs

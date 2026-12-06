@@ -1,8 +1,9 @@
 # RoboKit
 
 RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 Web 编辑器；
-`tools/GsplatRender` 和 `tools/LidarRender` 是两个传感器渲染工具，共用
-`robokit:latest` 镜像，由 `scripts/run.sh` 分发到 `scripts/runtime/` 下的独立启动脚本。
+`tools/GsplatRender`、`tools/LidarRender` 与 `tools/SensorSim` 是传感器渲染工具，
+共用 `robokit:latest` 镜像，由 `scripts/run.sh` 分发到
+`scripts/runtime/` 下的独立启动脚本。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
@@ -13,10 +14,12 @@ RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 W
 | `tools/3D-Toolbox/` | 三维 Web 编辑器（React + Vite + 内置后端 API） |
 | `tools/GsplatRender/` | 3DGS 相机仿真：PLY → RGB/深度图（TCP + ROS bridge） |
 | `tools/LidarRender/` | 激光雷达仿真：PCD/点云 PLY → 扫描点云（TCP + ROS bridge） |
+| `tools/SensorSim/` | SensorSim：LiDAR、针孔深度相机或两者；version 2 TCP + ROS bridge |
 | `tools/RerunBridge/` | 可选：把 Gsplat/Lidar 的 ROS 图像与点云转发到 Rerun |
+| `configs/` | 唯一用户配置目录：`robokit.example.yaml` + 每个工具一份 YAML |
 | `scripts/build.sh` | 构建统一镜像 `robokit:latest` |
 | `scripts/run.sh` | 调度总脚本：解析参数并调用 `scripts/runtime/*.sh` |
-| `scripts/runtime/` | 各工具的独立启动脚本：`run_gsplat.sh` / `run_lidar.sh` / `run_rerun_bridge.sh` / `run_3d_toolbox.sh` |
+| `scripts/runtime/` | 各工具的独立启动脚本：`run_gsplat.sh` / `run_lidar.sh` / `run_sensorsim.sh` / `run_rerun_bridge.sh` / `run_3d_toolbox.sh` |
 | `docker/` | Dockerfile 与 dispatcher entrypoint |
 | `tools/3D-Toolbox/scenes/` | Web 编辑器场景数据桶（gitignore，仅保留 `.gitkeep`） |
 | `logs/` | 运行日志（gitignore） |
@@ -34,7 +37,13 @@ bash scripts/run.sh --config configs/robokit.yaml
 - 唯一的命令行参数是 `--config FILE`，工具和路径全部写在 YAML 里；
 - `tools` 缺省为 `[gsplat, lidar, rerun]`（三个全开）；只想要部分工具时显式列出；
 - `gsplat.ply`：3DGS 场景；`lidar.pcd`：`.pcd` 或点云 `.ply`（启动时转成 binary PCD）；
-  启用对应工具时必填；
+  启用对应工具时必填；`gsplat.config` / `lidar.config` 可选，分别默认
+  `configs/gsplat.yaml` / `configs/sensorsim.yaml`；
+- `sensorsim.pcd` / `sensorsim.config`：SensorSim 的场景（PCD 或点云 PLY）与传感器
+  YAML（`mode`、深度内参、外参、`lidar.marsim`）；启用 `sensorsim` 时必填，示例指向
+  `configs/sensorsim.yaml`；
+- `sensorsim` 与 `lidar` 同时启用时，传感器配置必须是 `depth` 模式且两者使用同一场景文件；
+  否则会重复发布 `/super/sim/cloud_registered`，`read_config.py` 直接拒绝；
 - 相对路径按**配置文件所在目录**解析，也接受绝对路径；
 - 一次调用只起一个容器，容器名取自 `name`（默认 `robokit`）；镜像内的 dispatcher
   负责启动、等待和回收所选工具；
@@ -45,6 +54,25 @@ bash scripts/run.sh --config configs/robokit.yaml
 - 需要外部 ROS master 与 odom 源；ZeroAgent 主链路由仓库根目录的 `scripts/run.sh` 负责启动它们并调用本目录的脚本。
 
 配置字段示例见 `configs/robokit.example.yaml`。
+
+### 配置布局
+
+所有可编辑参数集中在 `configs/`，每个工具一份 YAML：
+
+| 文件 | 内容 |
+|---|---|
+| `configs/robokit.example.yaml` | 运行组合：`tools`、场景路径、各工具 config 引用 |
+| `configs/gsplat.yaml` | GsplatRender 分辨率、发布频率、相机内参 |
+| `configs/sensorsim.yaml` | SensorSim `mode`、内外参、频率、`lidar.marsim`（原 marsim `params.yaml`） |
+| `configs/rerun.yaml` | RerunBridge `version`/`rerun`/`ros`/`streams` |
+
+- `gsplat.config` / `lidar.config` 可选；缺省分别使用 `configs/gsplat.yaml` /
+  `configs/sensorsim.yaml`。`sensorsim.config` 启用 `sensorsim` 时必填，示例指向
+  `configs/sensorsim.yaml`。
+- legacy `lidar` 与 SensorSim 共用 `configs/sensorsim.yaml` 的 `lidar.marsim`；
+  需要单独覆盖时在运行配置里设置 `lidar.config`。
+- `rerun.config` 若指向运行配置目录下已存在的文件（如 `rerun.yaml`），会挂载该宿主文件；
+  否则按镜像内置 profile 名（如 `example`）解析。
 
 ### Rerun 可视化（可选）
 
@@ -58,15 +86,16 @@ Python 3.8 的 ROS tee，把渲染结果实时转发到 Rerun（单独调试时�
 ```yaml
 tools: [gsplat, lidar, rerun]
 rerun:
-  config: example
+  config: rerun.yaml
 ```
 
 - 话题配置使用 `version` + `rerun` + `ros` + `streams`；完整字段、8 种流类型见
   `tools/RerunBridge/README.md`；旧平铺配置和环境变量仍支持 `topic@实体路径`；
 - `rerun.config` 接受内置名称（`example`）或宿主任意 YAML 路径；`rerun.*` 下的
   `url`、`serve`、`port`、`app`、话题与频率等字段可逐项覆盖；`scripts/run_sim.sh` 直接传 `configs/rerun/<robot>.yaml`；
-- 内置模板是 `tools/RerunBridge/config/example.yaml`；ZeroAgent 的 `drone` /
-  `quadruped` profile 在仓库根 `configs/rerun/`，不再放在 RoboKit 子模块里；
+- 默认模板是 `configs/rerun.yaml`，镜像内同时安装为 `example.yaml` 与 `rerun.yaml`；
+  ZeroAgent 的 `drone` / `quadruped` profile 在仓库根 `configs/rerun/`，不再放在
+  RoboKit 子模块里；
 - 有配置时默认 `app=rerun-bridge`、`entity_prefix=/world`、`world_root=/world`；
   连接 `rerun+http://127.0.0.1:9876/proxy`，可用 `rerun.url` / `rerun.serve` 改；
 - 不传配置时保留旧默认：`ZeroAgent`、`/world/robokit`、9877，只转发彩色图
@@ -134,6 +163,7 @@ tools/3D-Toolbox/scenes/<scene>/
 - TCP：`19080`（位姿）、`19081`（图像）；
 - ROS bridge：发布 `/gsplat_render/camera0/color/image`、`/gsplat_render/camera0/depth/image`
   等，订阅 odom（默认 `/super/sim/lidar_slam/odom`）；
+- 渲染参数在 `configs/gsplat.yaml`（分辨率、频率、内参）；
 - 单独运行：`bash tools/GsplatRender/scripts/run.sh /path/scene.ply`。
 
 ### LidarRender
@@ -143,7 +173,8 @@ tools/3D-Toolbox/scenes/<scene>/
 - TCP：`19082`（位姿）、`19083`（点云）；
 - ROS bridge：发布 `/super/sim/cloud_registered`（局部扫描）与 `/super/sim/global_pc`
   （整图，首个订阅者出现时发布一次），订阅 odom；
-- 默认参数：`lidar_type=3`（MID_360）、`sensing_rate=10`、`sensing_horizon=10`；
+- 默认参数：来自 `configs/sensorsim.yaml` 的 `lidar.marsim`，`lidar_type=3`（MID_360）、
+  `sensing_rate=10`、`sensing_horizon=10`；
 - 单独运行：`bash tools/LidarRender/scripts/run.sh /path/scene.pcd`；
 - 3DGS PLY 也能转换，但只取高斯中心点、`intensity=0`，不是真正的表面地图；优先使用
   专用 PCD 或点云 PLY。
@@ -156,6 +187,21 @@ tools/3D-Toolbox/scenes/<scene>/
 容器退出的后台进程保持。跨栈（例如宿主进程与容器内 launcher）只靠端口探测协调，同时
 冷启动仍可能竞争，会在 renderer bind 时明确失败。
 
+### SensorSim
+
+- 输入：PCD 世界地图或点云 PLY + `configs/sensorsim.yaml`；`mode: lidar|depth|both`；
+- TCP：`19100`（pose）、`19101`（cloud）、`19102`（depth）；
+- 深度默认 `160x96`、`fx=fy=80`、`cx=79.5`、`cy=47.5`、`near/far=0.1/20`，
+  `float32` 米制光轴 Z，NaN 表示无命中/盲区/超量程；
+- ROS bridge：`/sensor_sim/depth/image_raw`、`/sensor_sim/depth/camera_info`，
+  以及原 SUPER 点云话题；发布 `body_frame -> depth_optical` 静态 TF；
+- 单独运行：`bash tools/SensorSim/scripts/run.sh --sensor-config
+  configs/sensorsim.yaml /path/scene.pcd`；
+- 旧 `tools/LidarRender/scripts/run.sh` 继续转发到 SensorSim 的旧 LiDAR 行为。
+
+SensorSim 与 legacy LiDAR 同时启用时，传感器配置必须是 `mode: depth`，且两者使用同一张
+PCD；`read_config.py` 会在检测到重复的 `/super/sim/cloud_registered` 发布时拒绝启动。
+
 ### 容器入口与单工具调试
 
 `scripts/run.sh --config` 读取配置、分配端口后只发起一条 `docker run`；容器内由
@@ -166,6 +212,7 @@ tools/3D-Toolbox/scenes/<scene>/
 | `gsplat <ply>` | 启动 GsplatRender（TCP renderer + ROS bridge） |
 | `lidar <pcd>` | 启动 LidarRender（C++ renderer + ROS bridge） |
 | `both <ply> <pcd>` | 两个渲染器同时启动 |
+| `sensorsim <pcd> <sensor-config>` | 启动 SensorSim（LiDAR/深度/两者 + ROS bridge） |
 | `rerun` | 只启动 Rerun bridge；`ROBOKIT_RERUN=1` 可叠加到任一工具模式 |
 
 任一工具退出（或入口收到 INT/TERM/HUP）时，入口停止其余工具并传回退出状态。
@@ -175,20 +222,22 @@ tools/3D-Toolbox/scenes/<scene>/
 
 | 脚本 | 职责 |
 |---|---|
-| `scripts/run.sh` | 唯一入口：`--config` 读 YAML，按 Rerun→Gsplat→Lidar 调用各工具的参数构建函数，发**一条** `docker run` |
+| `scripts/run.sh` | 唯一入口：`--config` 读 YAML，按 Rerun→Gsplat→Lidar/SensorSim 调用各工具的参数构建函数，发**一条** `docker run` |
 | `run_common.sh` | 公共函数：`ROBOKIT_ROOT`、端口库、docker/镜像检查、DISPLAY/`ROS_MASTER_URI`、日志挂载 |
 | `run_gsplat.sh` | `gsplat_prepare_args`（场景挂载、端口、odom）；单独运行时自己起一个容器 |
 | `run_lidar.sh` | `lidar_prepare_args`（场景挂载、端口、话题、Xvfb）；单独运行时自己起一个容器 |
+| `run_sensorsim.sh` | `sensorsim_prepare_args`（场景/传感器配置挂载、19100 端口组、话题、Xvfb）；单独运行时自己起一个容器 |
 | `run_rerun_bridge.sh` | `rerun_prepare_args`（配置解析、`ROBOKIT_RERUN_*`、预留 19084）；单独运行时自己起一个容器 |
 | `run_3d_toolbox.sh` | 在宿主机运行编辑器（`bun run dev`），不参与容器参数 |
+| `configs/` | `gsplat.yaml` / `sensorsim.yaml` / `rerun.yaml`，由 `run.sh` 与各 `run_*.sh` 挂载或传给 entrypoint |
 
 **最终容器效果**：`bash scripts/run.sh --config robokit.yaml` 只创建一个名为 `name`
 （默认 `robokit`）的容器；容器内 dispatcher 按 `tools` 启动 `gsplat` / `lidar` / `both` /
-`rerun`，启用 Rerun 时通过 `ROBOKIT_RERUN=1` 叠加。日志写到 `log_dir` 下的
-`gsplat_renderer.log`、`lidar_render.log`、`rerun_bridge.log`。3D Toolbox 是宿主进程，
-与容器并行，不占容器名额。
+`sensorsim` / `rerun`，启用 Rerun 时通过 `ROBOKIT_RERUN=1` 叠加。日志写到 `log_dir` 下的
+`gsplat_renderer.log`、`lidar_render.log`、`sensorsim_render.log`、
+`sensorsim_bridge.log`、`rerun_bridge.log`。3D Toolbox 是宿主进程，与容器并行，不占容器名额。
 
-宿主 `tools/*/runtime`、`tools/*/config` 与 `docker/entrypoint.sh` 在单工具调试入口中
+宿主 `tools/*/runtime`、`configs/` 与 `docker/entrypoint.sh` 在单工具调试入口中
 仍会挂载进容器，修改后重启容器即可生效，不需要重新构建镜像。
 
 ## 镜像构建
@@ -199,8 +248,8 @@ tools/3D-Toolbox/scenes/<scene>/
 | 阶段 | 基础镜像 | 作用 |
 |---|---|---|
 | `gsplat-builder` | CUDA 12.8.1 devel（Ubuntu 20.04） | 编译 gsplat 并生成 `/opt/gsplat-venv` |
-| `lidar-builder` | Ubuntu 20.04 | 编译 C++ `lidar_render_tcp` |
-| `robokit-runtime-base` | CUDA 12.8.1 runtime（Ubuntu 20.04） | ROS Noetic + PCL/OpenCV/GL 等运行依赖 |
+| `lidar-builder` | Ubuntu 20.04 | 编译 C++ `lidar_render_tcp` 与 `sensor_sim_tcp` |
+| `robokit-runtime-base` | CUDA 12.8.1 runtime（Ubuntu 20.04） | ROS Noetic + tf2_ros + PCL/OpenCV/GL 等运行依赖 |
 | `robokit` | 上述 runtime base | 复制两个工具的产物与 dispatcher，生成最终镜像 |
 
 ## 三维编辑器功能
@@ -236,9 +285,10 @@ tools/3D-Toolbox/
   bun.lock
 
 tools/GsplatRender/   # 相机渲染 + ROS bridge
-tools/LidarRender/    # 雷达渲染 + ROS bridge
+tools/LidarRender/    # 兼容入口（转发到 SensorSim）
+tools/SensorSim/      # LiDAR/深度仿真 + ROS bridge
 scripts/              # build.sh / run.sh（调度）
-scripts/runtime/      # run_gsplat.sh / run_lidar.sh / run_rerun_bridge.sh / run_3d_toolbox.sh
+scripts/runtime/      # run_gsplat.sh / run_lidar.sh / run_sensorsim.sh / run_rerun_bridge.sh / run_3d_toolbox.sh
 docker/               # Dockerfile / entrypoint.sh
 logs/                 # 运行日志
 ```
@@ -252,9 +302,14 @@ bunx tsc -p frontend --noEmit
 bun test
 
 # LidarRender（容器内，需要 numpy / rospy）
-cd tools/LidarRender
+cd tools/SensorSim
 PYTHONPATH=runtime /usr/bin/python3 -m unittest discover -s tests -p 'test_tcp_protocol.py'
 PYTHONPATH=runtime /usr/bin/python3 -m unittest discover -s tests -p 'test_ply_to_pcd.py'
+# SensorSim（客户端无需 ROS；ROS 测试需要 tf2_ros）
+PYTHONPATH=runtime /usr/bin/python3 -m unittest discover -s tests -p 'test_sensor_protocol.py'
+PYTHONPATH=runtime /usr/bin/python3 -m unittest discover -s tests -p 'test_sensor_client.py'
+source /opt/ros/noetic/setup.bash
+PYTHONPATH=runtime:${PYTHONPATH:-} /usr/bin/python3 -m unittest discover -s tests -p 'test_sensor_ros_bridge.py'
 
 # Dockerfile 静态检查
 docker build --check -f docker/Dockerfile .
@@ -262,5 +317,5 @@ docker build --check -f docker/Dockerfile .
 
 ## 许可
 
-RoboKit 自有代码沿用根目录的 MIT。`tools/LidarRender/marsim_render/` 复制自 SUPER，
-保留 LGPL-3.0；见 `tools/LidarRender/README-SOURCE.md`。
+RoboKit 自有代码沿用根目录的 MIT。`tools/SensorSim/marsim_render/` 复制自 SUPER，
+保留 LGPL-3.0；见 `tools/SensorSim/README-SOURCE.md`。

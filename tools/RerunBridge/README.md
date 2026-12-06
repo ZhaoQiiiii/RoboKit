@@ -27,8 +27,9 @@ bash scripts/run.sh --rerun-config /path/to/bridge.yaml
 ```
 
 `--config` 接受内置名称（`example` / `example.yaml`）或宿主任意路径；宿主文件会被挂载到
-容器 `/opt/rerun-bridge/config/_user.yaml`。`tools/RerunBridge/config/example.yaml`
-是一份可直接复制的模板；ZeroAgent 的两个 profile 在仓库根 `configs/rerun/`。
+容器 `/opt/rerun-bridge/config/_user.yaml`。默认模板是仓库根 `configs/rerun.yaml`，
+镜像内同时安装为 `example.yaml` 与 `rerun.yaml`；ZeroAgent 的两个 profile 在仓库根
+`configs/rerun/`。
 
 ## 配置 schema
 
