@@ -7,6 +7,7 @@ node_modules/
 # ==================== 传感器工具构建 / 测试产物 ====================
 # C++ CMake / CTest
 /tools/*/build/
+/tools/SensorSim/build-*/
 Testing/
 __pycache__/
 *.py[cod]
