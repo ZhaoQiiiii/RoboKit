@@ -140,6 +140,10 @@ namespace marsim {
 
         bool isReady() const { return render_ready_; }
 
+        // Test-only introspection: active scan cells in the legacy bottom-up
+        // layout.  Read-only; the rendering algorithm is unchanged.
+        const Eigen::MatrixXf &patternMatrix() const { return pattern_matrix; }
+
         void renderOnceInWorld(const Eigen::Vector3f& camera_pos,
                                const Eigen::Quaternionf& camera_q,
                                const double& t_pattern_start,

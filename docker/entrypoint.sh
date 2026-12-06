@@ -103,7 +103,7 @@ start_gsplat() {
         --odom-topic "$odom_topic"
 }
 
-# ----------------------------------------------------------------- LidarRender
+# -------------------------------------------------------------- Legacy LiDAR
 
 prepare_lidar_ports() {
     if [ -z "${LIDAR_POSE_PORT:-}" ] || [ -z "${LIDAR_CLOUD_PORT:-}" ]; then
@@ -135,27 +135,23 @@ start_lidar() {
     # PLY 点云先转成 binary PCD；renderer 和 bridge 都只读 PCD。
     if [ "$(head -c 3 "$pcd" 2>/dev/null)" = "ply" ]; then
         local converted="$ROBOKIT_TMP/lidar_render_scene.pcd"
-        echo "[LidarRender] 转换 PLY -> PCD: $pcd"
+        echo "[legacy LiDAR] 转换 PLY -> PCD: $pcd"
         /usr/bin/python3 -u /opt/lidar-render/runtime/ply_to_pcd.py "$pcd" "$converted"
         pcd="$converted"
     fi
 
-    local render_cmd=()
-    if [ "${LIDAR_USE_XVFB:-0}" = "1" ]; then
-        render_cmd=(xvfb-run -a)
-    elif [ -z "${DISPLAY:-}" ]; then
-        echo "错误: 未设置 DISPLAY；LidarRender 需要 X11（或设置 LIDAR_USE_XVFB=1）" >&2
-        exit 2
-    fi
-
-    start_tool lidar_render.log "${render_cmd[@]}" \
+    # Independent CPU/CUDA backends need no DISPLAY or Xvfb; LIDAR_USE_XVFB
+    # remains accepted for compatibility and is ignored.
+    start_tool lidar_render.log \
         /opt/lidar-render/bin/lidar_render_tcp \
         --pcd_file "$pcd" \
         --config_file "$config" \
         --host "$host" \
         --pose_port "$pose_port" \
         --cloud_port "$cloud_port" \
-        --frame_id "$frame_id"
+        --frame_id "$frame_id" \
+        --backend "${LIDAR_BACKEND:-auto}" \
+        --cuda-device "${LIDAR_CUDA_DEVICE:-0}"
 
     start_tool lidar_render.log \
         bash -c 'set +u; source /opt/ros/noetic/setup.bash; set -u; exec "$@"' _ \
@@ -378,24 +374,19 @@ start_sensorsim() {
     local global_topic="${SENSOR_GLOBAL_TOPIC:-/super/sim/global_pc}"
     local depth_topic="${SENSOR_DEPTH_TOPIC:-/sensor_sim/depth/image_raw}"
     local camera_info_topic="${SENSOR_CAMERA_INFO_TOPIC:-/sensor_sim/depth/camera_info}"
-    local render_cmd=()
-
-    if [ "${SENSOR_USE_XVFB:-0}" = "1" ]; then
-        render_cmd=(xvfb-run -a)
-    elif [ -z "${DISPLAY:-}" ]; then
-        echo "错误: 未设置 DISPLAY；SensorSim 需要 X11（或设置 SENSOR_USE_XVFB=1）" >&2
-        exit 2
-    fi
-
+    # Independent CPU/CUDA backends need no DISPLAY or Xvfb; SENSOR_USE_XVFB
+    # remains accepted for compatibility and is ignored.
     echo "[sensorsim] config: $config"
-    start_tool sensorsim_render.log "${render_cmd[@]}" \
+    start_tool sensorsim_render.log \
         /opt/sensor-sim/bin/sensor_sim_tcp \
         --pcd_file "$pcd" \
         --config_file "$config" \
         --host "$host" \
         --pose_port "$pose_port" \
         --cloud_port "$cloud_port" \
-        --depth_port "$depth_port"
+        --depth_port "$depth_port" \
+        --backend "${SENSOR_BACKEND:-auto}" \
+        --cuda-device "${SENSOR_CUDA_DEVICE:-0}"
 
     start_tool sensorsim_bridge.log \
         bash -c 'set +u; source /opt/ros/noetic/setup.bash; set -u; \

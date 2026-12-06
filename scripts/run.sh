@@ -161,7 +161,8 @@ main() {
         local mount_lidar_pcd=1
         [ "$run_sensorsim" -eq 1 ] && mount_lidar_pcd=0
         lidar_prepare_args "$(realpath "$pcd_file")" "$lidar_odom" "$lidar_local" \
-            "$lidar_global" "$use_xvfb" 0 "$mount_lidar_pcd" "$CFG_LIDAR_CONFIG"
+            "$lidar_global" "$use_xvfb" 0 "$mount_lidar_pcd" "$CFG_LIDAR_CONFIG" \
+            "${CFG_LIDAR_BACKEND:-}" "${CFG_LIDAR_CUDA_DEVICE:-}"
     fi
     if [ "$run_sensorsim" -eq 1 ]; then
         local sensor_xvfb="$CFG_SENSORSIM_USE_XVFB"
@@ -171,7 +172,8 @@ main() {
         sensorsim_prepare_args "$(realpath "$sensor_pcd")" \
             "$(realpath "$sensor_config")" "$lidar_odom" "$lidar_local" \
             "$lidar_global" "/sensor_sim/depth/image_raw" \
-            "/sensor_sim/depth/camera_info" "$sensor_xvfb" 0
+            "/sensor_sim/depth/camera_info" "$sensor_xvfb" 0 \
+            "${CFG_SENSORSIM_BACKEND:-}" "${CFG_SENSORSIM_CUDA_DEVICE:-}"
         if [ "$run_lidar" -eq 1 ]; then
             SENSORSIM_ARGS+=(-e "SENSORSIM_WITH_LEGACY_LIDAR=1")
         fi
@@ -183,10 +185,45 @@ main() {
     common_container_args
     log_mount_args
 
-    local -a args=(--rm "${COMMON_ARGS[@]}" "${LOG_ARGS[@]}")
-    if [ "$run_gs" -eq 1 ] || [ "$run_lidar" -eq 1 ] || [ "$run_sensorsim" -eq 1 ]; then
-        args+=(--gpus all)
+    # GPU exposure: gsplat always needs a GPU and never downgrades the whole
+    # container; SensorSim/legacy auto may fall back to a CPU container when
+    # the probe fails, strict cuda fails.
+    local -a gpu_flags=()
+    local allow_retry=0
+    local sensor_needs_gpu=0
+    local strict_cuda=0
+    if [ "$run_sensorsim" -eq 1 ] && [ "${SENSOR_NEEDS_GPU:-0}" -eq 1 ]; then
+        sensor_needs_gpu=1
+        [ "${SENSOR_BACKEND:-auto}" = "cuda" ] && strict_cuda=1
     fi
+    if [ "$run_lidar" -eq 1 ] && [ "${LIDAR_NEEDS_GPU:-0}" -eq 1 ]; then
+        sensor_needs_gpu=1
+        [ "${LIDAR_BACKEND:-auto}" = "cuda" ] && strict_cuda=1
+    fi
+    if [ "$run_gs" -eq 1 ]; then
+        gpu_flags=(--gpus all)
+    elif [ "$sensor_needs_gpu" -eq 1 ]; then
+        local probe_device=0
+        if [ "$run_sensorsim" -eq 1 ]; then
+            probe_device="${SENSOR_CUDA_DEVICE:-0}"
+        else
+            probe_device="${LIDAR_CUDA_DEVICE:-0}"
+        fi
+        local probe_status=0
+        gpu_probe_image "$probe_device" || probe_status=$?
+        if [ "$probe_status" -eq 0 ]; then
+            gpu_flags=(--gpus all)
+            [ "$strict_cuda" -eq 0 ] && allow_retry=1
+        elif [ "$strict_cuda" -eq 1 ]; then
+            die "CUDA 后端不可用（probe 退出码 $probe_status）"
+        else
+            info "[backend] 无可用 GPU；auto 以无 GPU 容器启动"
+            gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
+        fi
+    else
+        gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
+    fi
+    local -a args=(--rm "${COMMON_ARGS[@]}" "${LOG_ARGS[@]}" "${gpu_flags[@]}")
     args+=("${RERUN_ARGS[@]}" "${GS_ARGS[@]}" "${LIDAR_ARGS[@]}" \
            "${SENSORSIM_ARGS[@]}" --name "$NAME" "$IMAGE")
     if [ "$run_sensorsim" -eq 1 ]; then
@@ -202,8 +239,15 @@ main() {
         args+=(rerun)
     fi
 
+    FALLBACK_DOCKER_ARGS=(--rm "${COMMON_ARGS[@]}" "${LOG_ARGS[@]}"
+        --runtime=runc -e NVIDIA_VISIBLE_DEVICES=void
+        "${RERUN_ARGS[@]}" "${GS_ARGS[@]}" "${LIDAR_ARGS[@]}"
+        "${SENSORSIM_ARGS[@]}" --name "$NAME" "$IMAGE")
     if [ "$detach" -eq 1 ]; then
-        docker run -d "${args[@]}"
+        if [ "$allow_retry" -eq 1 ]; then
+            FALLBACK_DOCKER_ARGS=(-d "${FALLBACK_DOCKER_ARGS[@]}")
+        fi
+        run_docker_with_fallback "$allow_retry" -d "${args[@]}"
         robokit_hold_reservations "$NAME"
         # 容器起来后再启动宿主 Toolbox；容器启动失败时不会留下孤儿进程。
         if [ "$toolbox" -eq 1 ]; then
@@ -232,7 +276,7 @@ main() {
         TOOLBOX_PID=$!
     fi
 
-    docker run "${args[@]}"
+    run_docker_with_fallback "$allow_retry" "${args[@]}"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

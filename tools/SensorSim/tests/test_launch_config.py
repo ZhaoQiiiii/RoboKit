@@ -146,6 +146,21 @@ class LaunchConfigTest(unittest.TestCase):
     def docker_text(self):
         return self.docker_log.read_text(encoding="utf-8")
 
+    def test_sensorsim_cpu_backend_skips_gpu(self):
+        config = self.main_config(["sensorsim"], sensor_config=self.sensor_config)
+        data = yaml.safe_load(config.read_text(encoding="utf-8"))
+        data["sensorsim"]["backend"] = "cpu"
+        config.write_text(yaml.safe_dump(data, sort_keys=False),
+                          encoding="utf-8")
+        result = self.run_dispatcher(config)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [line for line in self.docker_text().splitlines()
+                if "sensorsim /data/scene.pcd" in line]
+        self.assertTrue(runs)
+        self.assertIn("--runtime=runc", runs[0])
+        self.assertIn("NVIDIA_VISIBLE_DEVICES=void", runs[0])
+        self.assertNotIn("--gpus all", runs[0])
+
     def test_legacy_lidar_config_is_unchanged(self):
         config = self.main_config(["lidar"], lidar_pcd=self.scene)
         result = self.run_read_config(config)

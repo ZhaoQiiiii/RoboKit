@@ -200,6 +200,92 @@ bool test_point_size_hardware_limit() {
     return true;
 }
 
+bool test_depth_pixel_centers_and_clip_boundaries() {
+    sensorsim::DepthCameraConfig config;
+    config.point_radius_m = 0.0;
+    auto render_one = [&](const char *name) {
+        sensorsim::DepthRenderer renderer(scene_path(name), config);
+        return renderer.render(Eigen::Isometry3d::Identity());
+    };
+
+    {
+        // [0,0,5] projects to (79.5, 47.5), the exact centre of pixel
+        // (row 47, col 79).
+        const std::vector<float> image = render_one("pixel_center.pcd");
+        CHECK(finite_count(image) == 1);
+        CHECK(near_depth(pixel_at(image, config, 47, 79), 5.0f));
+    }
+
+    {
+        // [0.03125,0,5] projects to (80.0, 47.5): exactly on the vertical
+        // boundary between columns 79 and 80.  llvmpipe assigns it to the
+        // lower column.
+        const std::vector<float> image = render_one("pixel_boundary_x.pcd");
+        CHECK(finite_count(image) == 1);
+        CHECK(near_depth(pixel_at(image, config, 47, 79), 5.0f));
+    }
+
+    {
+        // [0.03125,0.03125,5] projects to (80.0, 48.0), the shared corner of
+        // pixels (79,47) and (80,48).  llvmpipe drops the point entirely;
+        // the CPU/CUDA rule (floor of the projected centre) keeps pixel
+        // (48,80) instead, which the rules document records.
+        const std::vector<float> image = render_one("pixel_boundary.pcd");
+        CHECK(finite_count(image) == 0);
+    }
+
+    {
+        // z == near is inside the frustum and wins the depth test.
+        const std::vector<float> image = render_one("clip_near_exact.pcd");
+        CHECK(finite_count(image) == 1);
+        CHECK(near_depth(pixel_at(image, config, 47, 79), 0.1f, 0.001f));
+    }
+    {
+        const std::vector<float> image = render_one("clip_near_inside.pcd");
+        CHECK(finite_count(image) == 1);
+        CHECK(near_depth(pixel_at(image, config, 47, 79), 0.100001f, 0.001f));
+    }
+    {
+        // z < near is clipped before rasterisation.
+        const std::vector<float> image = render_one("clip_near_outside.pcd");
+        CHECK(finite_count(image) == 0);
+    }
+
+    {
+        // z == far maps to window depth 1.0, which loses GL_LESS against the
+        // cleared depth buffer (1.0).
+        const std::vector<float> image = render_one("clip_far_exact.pcd");
+        CHECK(finite_count(image) == 0);
+    }
+    {
+        const std::vector<float> image = render_one("clip_far_inside.pcd");
+        CHECK(finite_count(image) == 1);
+        CHECK(near_depth(pixel_at(image, config, 47, 79), 19.999f, 0.01f));
+    }
+    {
+        // 1 um inside far falls below the D24 depth quantum on llvmpipe, so
+        // it is indistinguishable from the cleared 1.0 value.
+        const std::vector<float> image = render_one("clip_far_quantized.pcd");
+        CHECK(finite_count(image) == 0);
+    }
+    {
+        const std::vector<float> image = render_one("clip_far_outside.pcd");
+        CHECK(finite_count(image) == 0);
+    }
+
+    {
+        // Repeated renders of the same scene and pose are identical.
+        const std::vector<float> first = render_one("pixel_boundary.pcd");
+        const std::vector<float> second = render_one("pixel_boundary.pcd");
+        CHECK(first.size() == second.size());
+        for (size_t index = 0; index < first.size(); ++index) {
+            CHECK((std::isnan(first[index]) && std::isnan(second[index])) ||
+                  first[index] == second[index]);
+        }
+    }
+    return true;
+}
+
 bool test_borrowed_context() {
     const std::string params =
         std::string(SENSOR_SIM_TEST_DATA_DIR) + "/marsim_params.yaml";
@@ -233,7 +319,9 @@ int main() {
                         test_near_and_far_clipping() &&
                         test_point_splat_coverage() &&
                         test_splat_gap_is_not_filled() &&
-                        test_point_size_hardware_limit() && test_borrowed_context();
+                        test_point_size_hardware_limit() &&
+                        test_depth_pixel_centers_and_clip_boundaries() &&
+                        test_borrowed_context();
         if (!ok) {
             return 1;
         }

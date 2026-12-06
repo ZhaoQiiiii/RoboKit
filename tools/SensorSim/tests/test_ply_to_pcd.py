@@ -1,4 +1,4 @@
-"""Tests for the PLY -> binary PCD converter used by LidarRender."""
+"""Tests for the PLY -> binary PCD converter used by legacy LiDAR."""
 
 import tempfile
 import unittest

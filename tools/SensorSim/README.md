@@ -8,8 +8,6 @@
   `sensor_client.py` 是 ROS 无关客户端，`sensor_ros_bridge.py` 发布 ROS 图像、
   CameraInfo、点云和静态外参 TF。
 
-旧的 `tools/LidarRender` 目录保留同名薄入口，原有 LiDAR 行为与 version 1 协议不变。
-
 ## 架构
 
 ```
@@ -82,7 +80,7 @@ ROS odom ──► sensor_ros_bridge.py ──TCP pose v2──► sensor_sim_tc
 bash tools/SensorSim/scripts/build.sh
 ```
 
-手动运行（需要宿主 X11；ROS master 由外部提供）：
+手动运行（CPU/CUDA 后端不需要 DISPLAY；ROS master 由外部提供）：
 
 ```bash
 bash tools/SensorSim/scripts/run.sh /path/to/scene.pcd
@@ -100,12 +98,59 @@ RoboKit 统一入口下可用 `tools: [sensorsim]` 与
 `SENSOR_CLOUD_PORT` / `SENSOR_DEPTH_PORT` 透传，默认从 `19100` 起按 mode 预留。
 `sensorsim` 与 `lidar` 同时启用时，传感器配置必须是 `depth` 模式且两者使用同一场景文件。
 
-旧入口等价转发：
+## 计算后端（auto / cuda / cpu）
+
+`configs/sensorsim.yaml` 的 `compute` 段选择后端：
+
+```yaml
+compute:
+  backend: auto   # auto | cuda | cpu
+  device_id: 0
+```
+
+- `auto`：优先 CUDA；启动探测失败（无设备、驱动/工具链不足、资源不足、未编译 CUDA）
+  时整体选 CPU。运行中只有明确的资源错误会触发一次同请求重试并永久切到 CPU；
+  `FatalExecution` 和地图/配置错误不会回退。
+- `cuda`：严格 CUDA，失败退出，不回退。
+- `cpu`：完全不碰 CUDA API，不需要 DISPLAY/X11/Xvfb。
+- 两个入口都支持 `--backend auto|cuda|cpu` 与 `--cuda-device ID`；显式 CLI 高于
+  YAML，高于默认 `auto/0`。非法值在启动前报错。
+- 日志包含 `requested=... selected=... device=... stage=startup|render reason=...`，
+  每次回退只打印一次，不逐帧刷屏。
+- 旧的 `use_xvfb` / `SENSOR_USE_XVFB` / `LIDAR_USE_XVFB` 仅保留参数兼容，独立后端
+  不会启动 Xvfb；旧 OpenGL 实现只在 reference 构建中作为对照。
+
+构建开关：
 
 ```bash
-bash tools/LidarRender/scripts/run.sh /path/to/scene.pcd
-bash tools/LidarRender/scripts/stop.sh lidar-render
+cmake -S . -B build-cpu -DCMAKE_BUILD_TYPE=Release \
+  -DSENSOR_SIM_ENABLE_CUDA=OFF -DSENSOR_SIM_BUILD_OPENGL_REFERENCE=OFF
+cmake --build build-cpu -j
+env -u DISPLAY ctest --test-dir build-cpu --output-on-failure  # CMake >= 3.24
+
+cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release \
+  -DSENSOR_SIM_ENABLE_CUDA=ON -DSENSOR_SIM_BUILD_OPENGL_REFERENCE=OFF \
+  '-DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90'
+cmake --build build-cuda -j
+env -u DISPLAY build-cuda/cuda_depth_renderer_test --require-cuda
+env -u DISPLAY build-cuda/cuda_lidar_renderer_test --require-cuda
 ```
+
+`SENSOR_SIM_ENABLE_CUDA=ON` 但缺少 Toolkit 时自动降级为 CPU 构建/stub；CUDA 构建
+支持 sm_75 及以上，CUDA 设备首次初始化会做 device count / 选择 / 小额分配 / 最小
+kernel / 同步探测。CPU-only 二进制不链接 cudart/GLFW/GLAD。
+
+无显示冒烟：
+
+```bash
+bash tests/smoke_backends.sh --backend auto --map PATH --config configs/sensorsim.yaml
+bash tests/smoke_backends.sh --backend cpu  --map PATH --config configs/sensorsim.yaml
+# 无 GPU 时强制 cuda 会明确失败
+bash tests/smoke_backends.sh --backend cuda --map PATH --config configs/sensorsim.yaml
+```
+
+基准与回归结果见主仓库
+`docs/experiments/sensorsim-cuda-cpu-benchmark.md`。
 
 ## 配置
 

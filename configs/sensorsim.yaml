@@ -3,6 +3,9 @@
 mode: both
 world_frame: world
 body_frame: base_link
+compute:
+  backend: auto
+  device_id: 0
 lidar:
   rate_hz: 10
   extrinsics:

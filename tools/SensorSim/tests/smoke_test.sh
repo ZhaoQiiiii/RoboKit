@@ -1,5 +1,5 @@
 #!/bin/bash
-# LidarRender 端到端冒烟：复用 zero-agent-sim 内的 roscore，启动 robokit:latest 的 lidar 模式。
+# legacy LiDAR 端到端冒烟：复用 zero-agent-sim 内的 roscore，启动 robokit:latest 的 lidar 模式。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,10 +40,8 @@ ODOM_PID=$(docker exec "$CTR" bash -lc "
 ")
 [ -n "$ODOM_PID" ] || { echo "错误: fake odom 启动失败" >&2; exit 1; }
 
-RUN_ARGS=(--detach --name "$NAME" "$ROOT/tests/data/small_map.pcd")
-if [ "${LIDAR_USE_XVFB:-0}" = "1" ]; then
-    RUN_ARGS=(--use-xvfb "${RUN_ARGS[@]}")
-fi
+RUN_ARGS=(--detach --name "$NAME" --backend "${LIDAR_BACKEND:-auto}"
+    "$ROOT/tests/data/small_map.pcd")
 bash "$ROOT/scripts/run.sh" "${RUN_ARGS[@]}"
 STARTED=1
 
@@ -78,7 +76,7 @@ GLOBAL_WIDTH=$(docker exec "$CTR" bash -lc '
 }
 
 if docker logs "$NAME" 2>&1 | grep -q 'Traceback'; then
-    echo "错误: LidarRender 容器日志包含 Traceback" >&2
+    echo "错误: legacy LiDAR 容器日志包含 Traceback" >&2
     docker logs "$NAME" >&2
     exit 1
 fi

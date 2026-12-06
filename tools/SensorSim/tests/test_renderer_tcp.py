@@ -12,7 +12,8 @@ import numpy as np
 from tcp_protocol import receive_message, send_message
 
 ROOT = Path(__file__).resolve().parent.parent
-BINARY = ROOT / "build" / "lidar_render_tcp"
+BINARY = Path(os.environ.get("LIDAR_RENDER_BINARY",
+                             str(ROOT / "build" / "lidar_render_tcp")))
 CONFIG = ROOT / "tests" / "data" / "marsim_params.yaml"
 PCD = ROOT / "tests" / "data" / "small_map.pcd"
 POSE_PORT = 19182
@@ -31,7 +32,6 @@ def pose_header(z=0.5):
     }
 
 
-@unittest.skipUnless(os.environ.get("DISPLAY"), "DISPLAY is required for OpenGL")
 class RendererTcpTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -48,6 +48,7 @@ class RendererTcpTest(unittest.TestCase):
                 "--host", "127.0.0.1",
                 "--pose_port", str(POSE_PORT),
                 "--cloud_port", str(CLOUD_PORT),
+                "--backend", "cpu",
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

@@ -345,6 +345,266 @@ SensorConfig load_sensor_config(const std::string &path) {
     return config;
 }
 
+namespace {
+
+YAML::Node load_yaml_map(const std::string &path, const std::string &label) {
+    YAML::Node root;
+    try {
+        root = YAML::LoadFile(path);
+    } catch (const YAML::Exception &error) {
+        fail("无法读取" + label + " " + path + ": " + error.what());
+    }
+    if (!root.IsMap()) {
+        fail(label + "顶层必须是映射: " + path);
+    }
+    return root;
+}
+
+double optional_number(const YAML::Node &node, const char *key,
+                       double fallback, const std::string &field) {
+    const YAML::Node item = node[key];
+    if (!item) {
+        return fallback;
+    }
+    if (!item.IsScalar()) {
+        fail(field + " 必须是数值");
+    }
+    double value = 0.0;
+    try {
+        value = item.as<double>();
+    } catch (const YAML::Exception &) {
+        fail(field + " 必须是数值");
+    }
+    if (!std::isfinite(value)) {
+        fail(field + " 必须是有限数值");
+    }
+    return value;
+}
+
+int optional_integer(const YAML::Node &node, const char *key, int fallback,
+                     const std::string &field) {
+    const YAML::Node item = node[key];
+    if (!item) {
+        return fallback;
+    }
+    if (!item.IsScalar()) {
+        fail(field + " 必须是整数");
+    }
+    long long value = 0;
+    try {
+        value = item.as<long long>();
+    } catch (const YAML::Exception &) {
+        fail(field + " 必须是整数");
+    }
+    if (value < 0) {
+        fail(field + " 不能为负");
+    }
+    if (value > 2147483647LL) {
+        fail(field + " 过大");
+    }
+    return static_cast<int>(value);
+}
+
+bool optional_boolean(const YAML::Node &node, const char *key, bool fallback,
+                      const std::string &field) {
+    const YAML::Node item = node[key];
+    if (!item) {
+        return fallback;
+    }
+    if (!item.IsScalar()) {
+        fail(field + " 必须是布尔值");
+    }
+    try {
+        return item.as<bool>();
+    } catch (const YAML::Exception &) {
+        fail(field + " 必须是布尔值");
+    }
+}
+
+void derive_lidar_render_config(LidarRenderConfig &config,
+                                const std::string &source) {
+    if (!(config.polar_resolution > 0.0) || !(config.polar_resolution < 360.0)) {
+        fail(source + ": polar_resolution 必须在 (0, 360) 内");
+    }
+    if (!(config.downsample_res > 0.0)) {
+        fail(source + ": downsample_res 必须大于 0");
+    }
+    if (!(config.vertical_fov > 0.0) || config.vertical_fov > 180.0) {
+        fail(source + ": vertical_fov 必须在 (0, 180] 内");
+    }
+    if (!(config.yaw_fov > 0.0) || config.yaw_fov > 360.0) {
+        fail(source + ": yaw_fov 必须在 (0, 360] 内");
+    }
+    if (!(config.sensing_blind >= 0.0)) {
+        fail(source + ": sensing_blind 不能为负");
+    }
+    if (!(config.sensing_horizon > config.sensing_blind)) {
+        fail(source + ": sensing_horizon 必须大于 sensing_blind");
+    }
+    if (config.sensing_rate <= 0) {
+        fail(source + ": sensing_rate 必须大于 0");
+    }
+    if (config.lidar_type < 0 || config.lidar_type > 3) {
+        fail(source + ": lidar_type 必须是 0/1/2/3");
+    }
+
+    const double horizontal_fov = config.is_360lidar ? 360.0 : config.yaw_fov;
+    const double width = std::ceil(horizontal_fov / config.polar_resolution);
+    const double height = std::ceil(config.vertical_fov / config.polar_resolution);
+    if (width < 1.0 || height < 1.0 || width > 2147483647.0 ||
+        height > 2147483647.0) {
+        fail(source + ": 派生图像尺寸无效");
+    }
+    config.width = static_cast<int>(width);
+    config.height = static_cast<int>(height);
+    config.cover_dis = 0.55 * 1.7321 * config.downsample_res;
+    const double half_angle =
+        0.5 * config.polar_resolution * M_PI / 180.0;
+    config.effect_range = config.cover_dis / std::sin(half_angle);
+    if (!std::isfinite(config.effect_range) || config.effect_range <= 0.0) {
+        fail(source + ": 派生 effect_range 无效");
+    }
+}
+
+}  // namespace
+
+LidarRenderConfig::LidarRenderConfig() {
+    derive_lidar_render_config(*this, "默认 LidarRenderConfig");
+}
+
+ComputeConfig load_compute_config(const std::string &path) {
+    const YAML::Node root = load_yaml_map(path, "配置");
+    ComputeConfig config;
+    const YAML::Node compute = root["compute"];
+    if (!compute) {
+        return config;
+    }
+    if (!compute.IsMap()) {
+        fail("compute 必须是映射: " + path);
+    }
+    const YAML::Node backend = compute["backend"];
+    if (backend) {
+        if (!backend.IsScalar()) {
+            fail("compute.backend 必须是 auto/cuda/cpu");
+        }
+        config.backend = parse_compute_backend(backend.as<std::string>());
+    }
+    const YAML::Node device = compute["device_id"];
+    if (device) {
+        if (!device.IsScalar()) {
+            fail("compute.device_id 必须是非负整数");
+        }
+        config.device_id = parse_device_id(device.as<std::string>());
+    }
+    return config;
+}
+
+LidarRenderConfig load_lidar_render_config(const std::string &path) {
+    YAML::Node node = load_yaml_map(path, "LiDAR 配置");
+
+    const YAML::Node lidar = node["lidar"];
+    if (lidar && lidar.IsMap()) {
+        const YAML::Node inline_marsim = lidar["marsim"];
+        const YAML::Node legacy_config = lidar["config"];
+        if (inline_marsim && legacy_config) {
+            fail("lidar.config 与 lidar.marsim 不能同时设置");
+        }
+        if (inline_marsim) {
+            if (!inline_marsim.IsMap()) {
+                fail("lidar.marsim 必须是映射");
+            }
+            node = inline_marsim;
+        } else if (legacy_config) {
+            const std::string resolved =
+                resolve_path(path, require_string(lidar, "config", "lidar.config"));
+            if (!is_regular_file(resolved)) {
+                fail("lidar.config 文件不存在: " + resolved);
+            }
+            node = load_yaml_map(resolved, "LiDAR 配置");
+        } else {
+            fail("lidar 需要 config 或 marsim");
+        }
+    }
+
+    LidarRenderConfig config;
+    config.lidar_type =
+        optional_integer(node, "lidar_type", config.lidar_type, "lidar_type");
+    config.is_360lidar =
+        optional_boolean(node, "is_360lidar", config.is_360lidar, "is_360lidar");
+    config.polar_resolution = optional_number(
+        node, "polar_resolution", config.polar_resolution, "polar_resolution");
+    config.downsample_res = optional_number(
+        node, "downsample_res", config.downsample_res, "downsample_res");
+    config.yaw_fov =
+        optional_number(node, "yaw_fov", config.yaw_fov, "yaw_fov");
+    config.vertical_fov = optional_number(
+        node, "vertical_fov", config.vertical_fov, "vertical_fov");
+    config.sensing_blind = optional_number(
+        node, "sensing_blind", config.sensing_blind, "sensing_blind");
+    config.sensing_horizon = optional_number(
+        node, "sensing_horizon", config.sensing_horizon, "sensing_horizon");
+    config.sensing_rate = optional_integer(
+        node, "sensing_rate", config.sensing_rate, "sensing_rate");
+    config.inf_point_en = optional_boolean(
+        node, "inf_point_en", config.inf_point_en, "inf_point_en");
+    config.depth_image_en = optional_boolean(
+        node, "depth_image_en", config.depth_image_en, "depth_image_en");
+    config.print_time_consumption = optional_boolean(
+        node, "print_time_consumption", config.print_time_consumption,
+        "print_time_consumption");
+    if (config.depth_image_en) {
+        fail("depth_image_en=true 仅支持旧 OpenGL reference；"
+             "CPU/CUDA 后端不能启用");
+    }
+
+    derive_lidar_render_config(config, path);
+    return config;
+}
+
+ComputeBackend parse_compute_backend(const std::string &value) {
+    if (value == "auto") {
+        return ComputeBackend::Auto;
+    }
+    if (value == "cuda") {
+        return ComputeBackend::Cuda;
+    }
+    if (value == "cpu") {
+        return ComputeBackend::Cpu;
+    }
+    fail("compute.backend 必须是 auto/cuda/cpu: " + value);
+}
+
+const char *compute_backend_name(ComputeBackend backend) {
+    switch (backend) {
+        case ComputeBackend::Auto:
+            return "auto";
+        case ComputeBackend::Cuda:
+            return "cuda";
+        case ComputeBackend::Cpu:
+            return "cpu";
+    }
+    return "unknown";
+}
+
+int parse_device_id(const std::string &value) {
+    if (value.empty()) {
+        fail("compute.device_id 必须是非负整数");
+    }
+    for (char character : value) {
+        if (character < '0' || character > '9') {
+            fail("compute.device_id 必须是非负整数: " + value);
+        }
+    }
+    errno = 0;
+    char *end = nullptr;
+    const long long parsed = std::strtoll(value.c_str(), &end, 10);
+    if (errno == ERANGE || end == value.c_str() || *end != '\0' ||
+        parsed < 0 || parsed > 2147483647LL) {
+        fail("compute.device_id 必须是非负 32 位整数: " + value);
+    }
+    return static_cast<int>(parsed);
+}
+
 const char *sensor_mode_name(SensorMode mode) {
     switch (mode) {
         case SensorMode::Lidar:

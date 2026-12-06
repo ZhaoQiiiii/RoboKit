@@ -34,6 +34,28 @@ bool load_fails(const std::string &name) {
     return false;
 }
 
+bool compute_fails(const std::string &name) {
+    try {
+        (void)sensorsim::load_compute_config(data_path(name));
+    } catch (const std::runtime_error &) {
+        return true;
+    } catch (...) {
+        return false;
+    }
+    return false;
+}
+
+bool lidar_render_fails(const std::string &name) {
+    try {
+        (void)sensorsim::load_lidar_render_config(data_path(name));
+    } catch (const std::runtime_error &) {
+        return true;
+    } catch (...) {
+        return false;
+    }
+    return false;
+}
+
 bool test_both() {
     const sensorsim::SensorConfig config =
         sensorsim::load_sensor_config(data_path("sensors/both.yaml"));
@@ -138,6 +160,91 @@ bool test_invalid_lidar_config_forms() {
     return true;
 }
 
+bool test_compute_defaults_and_invalid_values() {
+    // Legacy flat YAML and merged SensorSim YAML without a compute block both
+    // fall back to auto / device 0.
+    const sensorsim::ComputeConfig legacy =
+        sensorsim::load_compute_config(data_path("marsim_params.yaml"));
+    CHECK(legacy.backend == sensorsim::ComputeBackend::Auto);
+    CHECK(legacy.device_id == 0);
+    const sensorsim::ComputeConfig merged =
+        sensorsim::load_compute_config(data_path("sensors/both.yaml"));
+    CHECK(merged.backend == sensorsim::ComputeBackend::Auto);
+    CHECK(merged.device_id == 0);
+
+    const sensorsim::ComputeConfig explicit_config =
+        sensorsim::load_compute_config(data_path("sensors/compute_cpu.yaml"));
+    CHECK(explicit_config.backend == sensorsim::ComputeBackend::Cpu);
+    CHECK(explicit_config.device_id == 1);
+
+    CHECK(compute_fails("sensors/compute_invalid_backend.yaml"));
+    CHECK(compute_fails("sensors/compute_negative_device.yaml"));
+    CHECK(compute_fails("sensors/compute_float_device.yaml"));
+    CHECK(compute_fails("sensors/compute_overflow_device.yaml"));
+
+    CHECK(sensorsim::parse_compute_backend("auto") ==
+          sensorsim::ComputeBackend::Auto);
+    CHECK(sensorsim::parse_compute_backend("cuda") ==
+          sensorsim::ComputeBackend::Cuda);
+    CHECK(sensorsim::parse_compute_backend("cpu") ==
+          sensorsim::ComputeBackend::Cpu);
+    bool backend_threw = false;
+    try {
+        (void)sensorsim::parse_compute_backend("gpu");
+    } catch (const std::runtime_error &) {
+        backend_threw = true;
+    }
+    CHECK(backend_threw);
+    CHECK(sensorsim::parse_device_id("0") == 0);
+    CHECK(sensorsim::parse_device_id("3") == 3);
+    for (const char *value : {"-1", "0.5", "2147483648", "abc"}) {
+        bool threw = false;
+        try {
+            (void)sensorsim::parse_device_id(value);
+        } catch (const std::runtime_error &) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+    return true;
+}
+
+bool test_lidar_render_config_merged_and_flat() {
+    const sensorsim::LidarRenderConfig merged =
+        sensorsim::load_lidar_render_config(data_path("sensors/both.yaml"));
+    const sensorsim::LidarRenderConfig flat =
+        sensorsim::load_lidar_render_config(data_path("marsim_params.yaml"));
+
+    for (const sensorsim::LidarRenderConfig *config : {&merged, &flat}) {
+        CHECK(config->lidar_type == 3);
+        CHECK(std::abs(config->polar_resolution - 0.2) < 1e-12);
+        CHECK(std::abs(config->downsample_res - 0.1) < 1e-12);
+        CHECK(std::abs(config->vertical_fov - 105.0) < 1e-12);
+        CHECK(std::abs(config->sensing_blind - 0.1) < 1e-12);
+        CHECK(std::abs(config->sensing_horizon - 10.0) < 1e-12);
+        CHECK(config->sensing_rate == 10);
+        CHECK(config->is_360lidar);
+        CHECK(!config->depth_image_en);
+        CHECK(!config->inf_point_en);
+        CHECK(config->width == 1800);
+        CHECK(config->height == 525);
+        CHECK(std::abs(config->cover_dis - 0.55 * 1.7321 * 0.1) < 1e-12);
+        CHECK(std::abs(config->effect_range -
+                       config->cover_dis /
+                           std::sin(0.5 * config->polar_resolution *
+                                    M_PI / 180.0)) < 1e-12);
+    }
+
+    sensorsim::LidarRenderConfig defaults;
+    CHECK(defaults.lidar_type == 0);
+    CHECK(defaults.width == 3600);
+    CHECK(defaults.height == 774);
+    CHECK(defaults.is_360lidar);
+
+    CHECK(lidar_render_fails("sensors/invalid_lidar_depth_image_en.yaml"));
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -147,7 +254,9 @@ int main() {
                     test_legacy_path_config() &&
                     test_marsim_config_file_materializes_inline() &&
                     test_marsim_config_file_keeps_flat_path() &&
-                    test_invalid_lidar_config_forms();
+                    test_invalid_lidar_config_forms() &&
+                    test_compute_defaults_and_invalid_values() &&
+                    test_lidar_render_config_merged_and_flat();
     if (!ok) {
         return 1;
     }

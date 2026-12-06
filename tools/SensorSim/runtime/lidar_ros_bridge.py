@@ -1,4 +1,4 @@
-"""ROS 1 bridge for LidarRender: odom -> TCP pose, TCP cloud -> PointCloud2."""
+"""ROS 1 bridge for legacy LiDAR: odom -> TCP pose, TCP cloud -> PointCloud2."""
 
 import argparse
 import socket
@@ -209,7 +209,7 @@ class LidarBridge:
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="LidarRender ROS 1 bridge")
+    parser = argparse.ArgumentParser(description="legacy LiDAR ROS 1 bridge")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--pose-port", type=int, default=19082)
     parser.add_argument("--cloud-port", type=int, default=19083)

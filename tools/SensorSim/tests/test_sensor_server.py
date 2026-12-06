@@ -24,6 +24,7 @@ PLY_SCENE = SCENE.with_suffix(".ply")
 CONFIG_BOTH = ROOT / "tests" / "data" / "sensors" / "both.yaml"
 CONFIG_DEPTH = ROOT / "tests" / "data" / "sensors" / "depth_only.yaml"
 CONFIG_FAST = ROOT / "tests" / "data" / "sensors" / "server_fast.yaml"
+CONFIG_BOTH_CUDA = ROOT / "tests" / "data" / "sensors" / "both_cuda.yaml"
 WORLD = "world"
 BODY = "base_link"
 
@@ -71,9 +72,10 @@ def config_mode(path):
 
 
 class Server:
-    def __init__(self, config, scene=SCENE, ports=None):
+    def __init__(self, config, scene=SCENE, ports=None, backend="cpu"):
         self.config = Path(config)
         self.scene = Path(scene)
+        self.backend = backend
         self.mode = config_mode(self.config)
         self.pose_port, self.cloud_port, self.depth_port = (
             ports or (free_port(), free_port(), free_port()))
@@ -92,6 +94,7 @@ class Server:
                 "--pose_port", str(self.pose_port),
                 "--cloud_port", str(self.cloud_port),
                 "--depth_port", str(self.depth_port),
+                "--backend", self.backend,
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -167,8 +170,6 @@ class SensorServerTest(unittest.TestCase):
         if not BINARY.is_file():
             raise AssertionError(
                 "缺少 sensor_sim_tcp: %s（先构建 SensorSim）" % BINARY)
-        if not os.environ.get("DISPLAY"):
-            raise AssertionError("需要 DISPLAY；请使用 Xvfb 运行图形测试")
         if not SCENE.is_file() or not PLY_SCENE.is_file():
             subprocess.run(
                 [sys.executable, str(ROOT / "tests" / "make_depth_scene.py")],
@@ -344,6 +345,36 @@ class SensorServerTest(unittest.TestCase):
             replacement.start()
         finally:
             replacement.stop()
+
+    def test_cli_overrides_yaml(self):
+        # The YAML requests cuda; the explicit CLI flag must win and the CPU
+        # path must not touch CUDA at all.
+        with Server(CONFIG_BOTH_CUDA, backend="cpu") as server:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if "requested=cpu selected=cpu" in server.text():
+                    break
+                time.sleep(0.02)
+            self.assertIn("requested=cpu selected=cpu", server.text())
+
+    def test_cli_invalid_device(self):
+        result = subprocess.run(
+            [
+                str(BINARY),
+                "--pcd_file", str(SCENE),
+                "--config_file", str(CONFIG_DEPTH),
+                "--pose_port", str(free_port()),
+                "--depth_port", str(free_port()),
+                "--backend", "cpu",
+                "--cuda-device", "-1",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("device_id", result.stdout)
 
     def test_initialization_failure_is_readable(self):
         result = subprocess.run(

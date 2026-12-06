@@ -1,8 +1,8 @@
-"""Legacy LidarRender entrypoint compatibility checks after the SensorSim move.
+"""Legacy LiDAR wire-format and default compatibility checks for SensorSim.
 
-The legacy directory keeps only thin launchers. The migrated tree must still
-build the version 1 renderer, keep the old defaults, and speak the old wire
-format unchanged.
+The old LidarRender entrypoint has been removed. SensorSim's LiDAR mode
+must still build the version 1 renderer, keep the old defaults, and speak the
+old wire format unchanged.
 """
 
 import json
@@ -17,7 +17,6 @@ import unittest
 from pathlib import Path
 
 TOOLS_ROOT = Path(__file__).resolve().parent.parent
-LEGACY_ROOT = TOOLS_ROOT.parent / "LidarRender"
 ROBOKIT_ROOT = TOOLS_ROOT.parent.parent
 BINARY = Path(os.environ.get("LIDAR_RENDER_BINARY",
                              str(TOOLS_ROOT / "build" / "lidar_render_tcp")))
@@ -44,25 +43,12 @@ def pose_header(seq=1, stamp_sec=1, stamp_nsec=0, z=0.5):
     }
 
 
-class LegacyLayoutTest(unittest.TestCase):
-    def test_migrated_source_tree_exists(self):
+class SensorSimLayoutTest(unittest.TestCase):
+    def test_source_tree_exists(self):
         for relative in ("src", "runtime", "marsim_render", "config", "tests"):
             self.assertTrue((TOOLS_ROOT / relative).is_dir(), relative)
         for relative in ("CMakeLists.txt", "README-SOURCE.md", "README.md"):
             self.assertTrue((TOOLS_ROOT / relative).is_file(), relative)
-        self.assertTrue((LEGACY_ROOT / "scripts" / "run.sh").is_file())
-        self.assertTrue((LEGACY_ROOT / "scripts" / "build.sh").is_file())
-        self.assertTrue((LEGACY_ROOT / "scripts" / "stop.sh").is_file())
-        self.assertTrue((LEGACY_ROOT / "README.md").is_file())
-
-    def test_legacy_scripts_help(self):
-        for name in ("run.sh", "build.sh", "stop.sh"):
-            result = subprocess.run(
-                ["bash", str(LEGACY_ROOT / "scripts" / name), "--help"],
-                capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, "%s --help:\n%s" % (
-                name, result.stderr))
-            self.assertIn("用法", result.stdout + result.stderr)
 
     def test_legacy_config_and_defaults_unchanged(self):
         import yaml
@@ -112,9 +98,8 @@ class LegacyWireCompatibilityTest(unittest.TestCase):
             "--pose_port", str(cls.pose_port),
             "--cloud_port", str(cls.cloud_port),
             "--frame_id", "world",
+            "--backend", "cpu",
         ]
-        if not os.environ.get("DISPLAY"):
-            command = ["xvfb-run", "-a"] + command
         cls.process = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         cls.output = []

@@ -1,4 +1,4 @@
-"""Pure helpers shared by the LidarRender ROS bridge and its tests."""
+"""Pure helpers shared by the legacy LiDAR ROS bridge and its tests."""
 
 from typing import Any, Dict, Optional
 

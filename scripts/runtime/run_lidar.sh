@@ -1,5 +1,5 @@
 #!/bin/bash
-# LidarRender launcher and arg builder.
+# Legacy LiDAR launcher and arg builder.
 #
 # Usage (standalone):
 #   bash scripts/runtime/run_lidar.sh --pcd scene.pcd [options]
@@ -31,6 +31,8 @@ USE_XVFB=0
 LOG_DIR=""
 DETACH=0
 CONFIG_FILE=""
+BACKEND=""
+CUDA_DEVICE=""
 
 usage() {
     cat >&2 <<'EOF'
@@ -43,7 +45,9 @@ usage() {
   --local-topic T    局部点云输出话题，默认 /super/sim/cloud_registered
   --global-topic T   全局点云输出话题，默认 /super/sim/global_pc
   --config FILE      legacy lidar 的 marsim 配置（默认 configs/sensorsim.yaml）
-  --use-xvfb         没有 DISPLAY 时用 xvfb-run
+  --use-xvfb         兼容参数；独立后端不再需要 Xvfb
+  --backend VALUE    auto/cuda/cpu（高于 YAML，默认 auto）
+  --cuda-device ID   非负整数，默认 0
   --log-dir DIR      宿主日志目录；设置后写 lidar_render.log
   -d, --detach       后台运行
 EOF
@@ -62,6 +66,8 @@ lidar_prepare_args() {
     local mount_code="$6"
     local mount_pcd="${7:-1}"
     local config_abs="${8:-}"
+    local backend="${9:-}"
+    local device="${10:-}"
 
     [ -f "$pcd_abs" ] || die "场景文件不存在: $pcd_abs"
 
@@ -71,6 +77,8 @@ lidar_prepare_args() {
     if [ -n "$config_abs" ]; then
         [ -f "$config_abs" ] || die "lidar 配置不存在: $config_abs"
     fi
+    [ -n "$config_abs" ] || die "缺少 lidar 配置，无法解析后端"
+    sensor_backend_resolve LIDAR "$config_abs" "$backend" "$device"
 
     # 端口是 renderer ↔ bridge 的内部通道；默认端口被占用时自动顺延。
     if [ -z "${LIDAR_POSE_PORT:-}" ] || [ -z "${LIDAR_CLOUD_PORT:-}" ]; then
@@ -88,6 +96,8 @@ lidar_prepare_args() {
         -e "LIDAR_LOCAL_TOPIC=$local_topic"
         -e "LIDAR_GLOBAL_TOPIC=$global_topic"
         -e "LIDAR_USE_XVFB=$use_xvfb"
+        -e "LIDAR_BACKEND=$LIDAR_BACKEND"
+        -e "LIDAR_CUDA_DEVICE=$LIDAR_CUDA_DEVICE"
     )
     if [ -n "$config_abs" ]; then
         LIDAR_ARGS+=(
@@ -143,6 +153,16 @@ main() {
                 USE_XVFB=1
                 shift
                 ;;
+            --backend)
+                [ "$#" -ge 2 ] || die "--backend 需要参数"
+                BACKEND="$2"
+                shift 2
+                ;;
+            --cuda-device)
+                [ "$#" -ge 2 ] || die "--cuda-device 需要参数"
+                CUDA_DEVICE="$2"
+                shift 2
+                ;;
             --log-dir)
                 [ "$#" -ge 2 ] || die "--log-dir 需要参数"
                 LOG_DIR="$2"
@@ -177,14 +197,33 @@ main() {
     log_mount_args
 
     lidar_prepare_args "$(realpath "$PCD_FILE")" "$ODOM_TOPIC" "$LOCAL_TOPIC" \
-        "$GLOBAL_TOPIC" "$USE_XVFB" 1 1 "$lidar_config_abs"
+        "$GLOBAL_TOPIC" "$USE_XVFB" 1 1 "$lidar_config_abs" "$BACKEND" "$CUDA_DEVICE"
+
+    local -a gpu_flags=()
+    local allow_retry=0
+    if [ "$LIDAR_NEEDS_GPU" -eq 1 ]; then
+        local probe_status=0
+        gpu_probe_image "$LIDAR_CUDA_DEVICE" || probe_status=$?
+        if [ "$probe_status" -eq 0 ]; then
+            gpu_flags=(--gpus all)
+            if [ "$LIDAR_BACKEND" = "auto" ]; then
+                allow_retry=1
+            fi
+        elif [ "$LIDAR_BACKEND" = "cuda" ]; then
+            die "CUDA 后端不可用（probe 退出码 $probe_status）"
+        else
+            info "[backend] 无可用 GPU；auto 以无 GPU 容器启动"
+            gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
+        fi
+    else
+        gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
+    fi
 
     if [ -n "${DISPLAY:-}" ]; then
         command -v xhost >/dev/null 2>&1 && xhost +local: >/dev/null 2>&1 || true
     fi
 
-    local -a args=(
-        --gpus all
+    local -a base_args=(
         "${COMMON_ARGS[@]}"
         "${LOG_ARGS[@]}"
         "${LIDAR_ARGS[@]}"
@@ -192,17 +231,21 @@ main() {
         --entrypoint /opt/robokit/docker/entrypoint.sh
         "$IMAGE" lidar /data/scene.pcd
     )
+    local -a args=("${gpu_flags[@]}" "${base_args[@]}")
+    FALLBACK_DOCKER_ARGS=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void "${base_args[@]}")
+    [ -n "$LOG_DIR" ] && DOCKER_TEE_LOG="$LOG_DIR/lidar_render.log"
 
     if [ "$DETACH" -eq 1 ]; then
-        docker run -d "${args[@]}"
+        if [ "$allow_retry" -eq 1 ]; then
+            FALLBACK_DOCKER_ARGS=(-d "${FALLBACK_DOCKER_ARGS[@]}")
+        fi
+        run_docker_with_fallback "$allow_retry" -d "${args[@]}"
         robokit_hold_reservations "$NAME"
-        info "LidarRender 容器已启动: $NAME"
+        info "Legacy LiDAR 容器已启动: $NAME"
         echo "查看日志: docker logs -f $NAME"
         echo "停止: docker rm -f $NAME"
-    elif [ -n "$LOG_DIR" ]; then
-        docker run --rm "${args[@]}" 2>&1 | tee -a "$LOG_DIR/lidar_render.log"
     else
-        docker run --rm "${args[@]}"
+        run_docker_with_fallback "$allow_retry" --rm "${args[@]}"
     fi
 }
 

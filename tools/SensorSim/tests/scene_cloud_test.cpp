@@ -4,6 +4,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "render_backend.hpp"
+#include "render_scene.hpp"
 #include "scene_cloud.hpp"
 
 namespace {
@@ -93,6 +95,59 @@ bool test_missing_file_throws() {
     return true;
 }
 
+bool test_render_scene_pcd_ply_equivalence() {
+    const sensorsim::ScenePoints pcd =
+        sensorsim::load_render_scene(data_path("scene_cloud.pcd"));
+    const sensorsim::ScenePoints ply =
+        sensorsim::load_render_scene(data_path("scene_cloud.ply"));
+    CHECK(pcd.size() == 2);
+    CHECK(ply.size() == 2);
+    for (size_t index = 0; index < pcd.size(); ++index) {
+        CHECK(std::abs(pcd[index].x - ply[index].x) < 1e-6f);
+        CHECK(std::abs(pcd[index].y - ply[index].y) < 1e-6f);
+        CHECK(std::abs(pcd[index].z - ply[index].z) < 1e-6f);
+        CHECK(std::abs(pcd[index].intensity - ply[index].intensity) < 1e-6f);
+    }
+    return true;
+}
+
+bool test_render_scene_skips_nonfinite_in_input_order() {
+    const sensorsim::ScenePoints points =
+        sensorsim::load_render_scene(data_path("scene_cloud_nonfinite.pcd"));
+    CHECK(points.size() == 2);
+    CHECK(points[0].x == 1.0f);
+    CHECK(points[0].y == 2.0f);
+    CHECK(points[0].z == 3.0f);
+    CHECK(points[0].intensity == 4.0f);
+    CHECK(points[1].x == 5.0f);
+    CHECK(points[1].y == 6.0f);
+    CHECK(points[1].z == 7.0f);
+    CHECK(points[1].intensity == 8.0f);
+    return true;
+}
+
+bool test_render_scene_all_invalid_throws() {
+    try {
+        (void)sensorsim::load_render_scene(
+            data_path("scene_cloud_all_invalid.pcd"));
+    } catch (const std::runtime_error &error) {
+        CHECK(std::string(error.what()).find("有效点") != std::string::npos);
+        return true;
+    }
+    return false;
+}
+
+bool test_render_scene_load_error_is_not_backend_error() {
+    try {
+        (void)sensorsim::load_render_scene(data_path("does_not_exist.pcd"));
+    } catch (const sensorsim::BackendError &) {
+        return false;
+    } catch (const std::runtime_error &) {
+        return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 int main() {
@@ -101,7 +156,11 @@ int main() {
                     test_ply_content_with_pcd_extension() &&
                     test_rejects_gaussian_ply() &&
                     test_rejects_unknown_format() &&
-                    test_missing_file_throws();
+                    test_missing_file_throws() &&
+                    test_render_scene_pcd_ply_equivalence() &&
+                    test_render_scene_skips_nonfinite_in_input_order() &&
+                    test_render_scene_all_invalid_throws() &&
+                    test_render_scene_load_error_is_not_backend_error();
     if (!ok) {
         return 1;
     }

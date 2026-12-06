@@ -3,9 +3,11 @@
 # local/global point clouds and the static body->optical transform.
 #
 # Usage:
-#   bash smoke_sensors.sh --map PATH [--binary PATH] [--config PATH]
+#   bash smoke_sensors.sh --map PATH [--backend auto|cpu|cuda] \
+#       [--binary PATH] [--config PATH]
 #
-# Runs inside the RoboKit runtime image (ROS Noetic, Xvfb, tf2_ros).
+# Runs inside the RoboKit runtime image (ROS Noetic, tf2_ros).  Independent
+# CPU/CUDA backends need no DISPLAY or Xvfb.
 
 set -euo pipefail
 
@@ -14,14 +16,16 @@ ROOT="$(cd "$HERE/.." && pwd)"
 BINARY="${SENSOR_SIM_BINARY:-$ROOT/build/sensor_sim_tcp}"
 CONFIG="${SENSOR_CONFIG:-$ROOT/../../configs/sensorsim.yaml}"
 MAP=""
+BACKEND="auto"
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --binary) [ "$#" -ge 2 ] || exit 2; BINARY="$2"; shift 2 ;;
         --config) [ "$#" -ge 2 ] || exit 2; CONFIG="$2"; shift 2 ;;
         --map) [ "$#" -ge 2 ] || exit 2; MAP="$2"; shift 2 ;;
+        --backend) [ "$#" -ge 2 ] || exit 2; BACKEND="$2"; shift 2 ;;
         -h|--help)
-            echo "用法: bash $0 --map PATH [--binary PATH] [--config PATH]" >&2
+            echo "用法: bash $0 --map PATH [--backend auto|cpu|cuda] [--binary PATH] [--config PATH]" >&2
             exit 0
             ;;
         *) echo "错误: 未知参数 $1" >&2; exit 2 ;;
@@ -40,7 +44,6 @@ set +u
 source /opt/ros/noetic/setup.bash
 set -u
 
-XVFB_PID=""
 ROSCORE_PID=""
 SERVER_PID=""
 ODOM_PID=""
@@ -48,24 +51,20 @@ BRIDGE_PID=""
 
 cleanup() {
     local pid
-    for pid in "$BRIDGE_PID" "$ODOM_PID" "$SERVER_PID" "$ROSCORE_PID" "$XVFB_PID"; do
+    for pid in "$BRIDGE_PID" "$ODOM_PID" "$SERVER_PID" "$ROSCORE_PID"; do
         [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
     done
     sleep 1
-    for pid in "$BRIDGE_PID" "$ODOM_PID" "$SERVER_PID" "$ROSCORE_PID" "$XVFB_PID"; do
+    for pid in "$BRIDGE_PID" "$ODOM_PID" "$SERVER_PID" "$ROSCORE_PID"; do
         [ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null || true
     done
     wait 2>/dev/null || true
 }
 trap cleanup EXIT
 
-Xvfb :97 -screen 0 1280x1024x24 -ac >/tmp/xvfb-smoke.log 2>&1 &
-XVFB_PID=$!
 roscore -p 11396 >/tmp/roscore-smoke.log 2>&1 &
 ROSCORE_PID=$!
 sleep 5
-export DISPLAY=:97
-export LIBGL_ALWAYS_SOFTWARE=1
 
 POSE_PORT=19120
 CLOUD_PORT=19121
@@ -77,7 +76,8 @@ DEPTH_PORT=19122
     --host 127.0.0.1 \
     --pose_port "$POSE_PORT" \
     --cloud_port "$CLOUD_PORT" \
-    --depth_port "$DEPTH_PORT" >/tmp/sensorsim-smoke.log 2>&1 &
+    --depth_port "$DEPTH_PORT" \
+    --backend "$BACKEND" >/tmp/sensorsim-smoke.log 2>&1 &
 SERVER_PID=$!
 
 cat > /tmp/sensorsim-smoke-odom.py <<'PY'

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 停止并删除 LidarRender 容器。
+# 停止并删除 legacy LiDAR 容器。
 set -euo pipefail
 
 NAME="${1:-lidar-render}"

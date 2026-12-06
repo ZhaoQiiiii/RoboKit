@@ -1,4 +1,4 @@
-"""Minimal binary PCD reader for LidarRender global point clouds."""
+"""Minimal binary PCD reader for legacy LiDAR global point clouds."""
 
 from pathlib import Path
 from typing import Dict, List, Tuple

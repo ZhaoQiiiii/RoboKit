@@ -10,6 +10,9 @@ import os
 import shlex
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sensor_backend import parse_backend, parse_device  # noqa: E402
+
 try:
     import yaml
 except ImportError:  # pragma: no cover - environment check
@@ -103,6 +106,18 @@ def load_sensor_mode(path):
     return mode
 
 
+def backend_value(value, field):
+    if value is None:
+        return ""
+    return parse_backend(value, field)
+
+
+def device_value(value, field):
+    if value is None:
+        return ""
+    return str(parse_device(value, field))
+
+
 def emit(name, value):
     print("%s=%s" % (name, shlex.quote(value)))
 
@@ -149,12 +164,17 @@ def main():
     ld_odom = text(lidar.get("odom_topic"), "lidar.odom_topic")
     ld_local = text(lidar.get("local_topic"), "lidar.local_topic")
     ld_global = text(lidar.get("global_topic"), "lidar.global_topic")
+    ld_backend = backend_value(lidar.get("backend"), "lidar.backend")
+    ld_device = device_value(lidar.get("cuda_device"), "lidar.cuda_device")
 
     sm_pcd = text(sensorsim.get("pcd"), "sensorsim.pcd",
                   required="sensorsim" in tools)
     sm_config = text(sensorsim.get("config"), "sensorsim.config",
                      required="sensorsim" in tools)
     sm_config_path = resolve_path(sm_config, base)
+    sm_backend = backend_value(sensorsim.get("backend"), "sensorsim.backend")
+    sm_device = device_value(sensorsim.get("cuda_device"),
+                             "sensorsim.cuda_device")
     sm_mode = ""
     if "sensorsim" in tools:
         sm_mode = load_sensor_mode(sm_config_path)
@@ -178,12 +198,16 @@ def main():
     emit("CFG_LIDAR_LOCAL_TOPIC", ld_local)
     emit("CFG_LIDAR_GLOBAL_TOPIC", ld_global)
     emit("CFG_LIDAR_USE_XVFB", "1" if flag(lidar.get("use_xvfb"), "lidar.use_xvfb") else "0")
+    emit("CFG_LIDAR_BACKEND", ld_backend)
+    emit("CFG_LIDAR_CUDA_DEVICE", ld_device)
 
     emit("CFG_SENSORSIM_PCD", resolve_path(sm_pcd, base))
     emit("CFG_SENSORSIM_CONFIG", sm_config_path)
     emit("CFG_SENSORSIM_MODE", sm_mode)
     emit("CFG_SENSORSIM_USE_XVFB",
          "1" if flag(sensorsim.get("use_xvfb"), "sensorsim.use_xvfb") else "0")
+    emit("CFG_SENSORSIM_BACKEND", sm_backend)
+    emit("CFG_SENSORSIM_CUDA_DEVICE", sm_device)
 
     # Rerun overrides are emitted as exported ROBOKIT_RERUN_* variables so the
     # runtime builder can turn them into -e flags. Unset first to keep host

@@ -30,8 +30,6 @@ class SensorClientTest(unittest.TestCase):
     def setUpClass(cls):
         if not BINARY.is_file():
             raise AssertionError("缺少 sensor_sim_tcp: %s" % BINARY)
-        if not os.environ.get("DISPLAY"):
-            raise AssertionError("需要 DISPLAY；请使用 Xvfb 运行图形测试")
         if not SCENE.is_file():
             subprocess.run(
                 [sys.executable, str(ROOT / "tests" / "make_depth_scene.py")],

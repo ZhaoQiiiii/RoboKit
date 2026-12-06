@@ -1,4 +1,4 @@
-"""LidarRender TCP 消息协议。
+"""legacy LiDAR TCP 消息协议。
 
 消息格式：``!4sII`` 前缀（magic ``LDSM``、JSON 字节数、二进制载荷字节数），
 后接 UTF-8 JSON 头与原始二进制载荷。协议不依赖 ROS，可在普通 Python 环境运行。

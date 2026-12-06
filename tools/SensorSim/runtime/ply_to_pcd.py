@@ -1,4 +1,4 @@
-"""Parse point-cloud PLY and convert it to binary PCD for legacy LidarRender."""
+"""Parse point-cloud PLY and convert it to binary PCD for legacy LiDAR."""
 
 import argparse
 import sys

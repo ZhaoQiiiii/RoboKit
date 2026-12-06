@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish a fixed nav_msgs/Odometry pose for LidarRender smoke tests."""
+"""Publish a fixed nav_msgs/Odometry pose for legacy LiDAR smoke tests."""
 
 import argparse
 import math

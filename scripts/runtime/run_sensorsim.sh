@@ -37,6 +37,8 @@ USE_XVFB=0
 LOG_DIR=""
 DETACH=0
 SENSORSIM_MODE=""
+BACKEND=""
+CUDA_DEVICE=""
 
 usage() {
     cat >&2 <<'EOF'
@@ -51,7 +53,9 @@ usage() {
   --global-topic T      默认 /super/sim/global_pc
   --depth-topic T       默认 /sensor_sim/depth/image_raw
   --camera-info-topic T 默认 /sensor_sim/depth/camera_info
-  --use-xvfb            没有 DISPLAY 时用 xvfb-run
+  --use-xvfb            兼容参数；独立后端不再需要 Xvfb
+  --backend VALUE       auto/cuda/cpu（高于 YAML，默认 auto）
+  --cuda-device ID      非负整数，默认 0
   --log-dir DIR         宿主日志目录
   -d, --detach          后台运行
 EOF
@@ -158,10 +162,13 @@ sensorsim_prepare_args() {
     local camera_info_topic="$7"
     local use_xvfb="$8"
     local mount_code="$9"
+    local backend="${10:-}"
+    local device="${11:-}"
 
     [ -f "$pcd_abs" ] || die "场景文件不存在: $pcd_abs"
     [ -f "$config_abs" ] || die "传感器配置不存在: $config_abs"
     SENSORSIM_MODE="$(sensor_mode_from_config "$config_abs")"
+    sensor_backend_resolve SENSOR "$config_abs" "$backend" "$device"
     reserve_sensorsim_ports "$SENSORSIM_MODE"
 
     local config_dir config_name
@@ -178,6 +185,8 @@ sensorsim_prepare_args() {
         -e "SENSOR_DEPTH_TOPIC=$depth_topic"
         -e "SENSOR_CAMERA_INFO_TOPIC=$camera_info_topic"
         -e "SENSOR_USE_XVFB=$use_xvfb"
+        -e "SENSOR_BACKEND=$SENSOR_BACKEND"
+        -e "SENSOR_CUDA_DEVICE=$SENSOR_CUDA_DEVICE"
         -v "$pcd_abs:/data/scene.pcd:ro"
         -v "$config_dir:/data/sensor-config:ro"
     )
@@ -208,6 +217,8 @@ main() {
             --depth-topic) [ "$#" -ge 2 ] || die "--depth-topic 需要参数"; DEPTH_TOPIC="$2"; shift 2 ;;
             --camera-info-topic) [ "$#" -ge 2 ] || die "--camera-info-topic 需要参数"; CAMERA_INFO_TOPIC="$2"; shift 2 ;;
             --use-xvfb) USE_XVFB=1; shift ;;
+            --backend) [ "$#" -ge 2 ] || die "--backend 需要参数"; BACKEND="$2"; shift 2 ;;
+            --cuda-device) [ "$#" -ge 2 ] || die "--cuda-device 需要参数"; CUDA_DEVICE="$2"; shift 2 ;;
             --log-dir) [ "$#" -ge 2 ] || die "--log-dir 需要参数"; LOG_DIR="$2"; shift 2 ;;
             -d|--detach) DETACH=1; shift ;;
             -h|--help) usage; exit 0 ;;
@@ -224,7 +235,27 @@ main() {
 
     sensorsim_prepare_args "$(realpath "$PCD_FILE")" "$(realpath "$SENSOR_CONFIG")" \
         "$ODOM_TOPIC" "$LOCAL_TOPIC" "$GLOBAL_TOPIC" "$DEPTH_TOPIC" \
-        "$CAMERA_INFO_TOPIC" "$USE_XVFB" 1
+        "$CAMERA_INFO_TOPIC" "$USE_XVFB" 1 "$BACKEND" "$CUDA_DEVICE"
+
+    local -a gpu_flags=()
+    local allow_retry=0
+    if [ "$SENSOR_NEEDS_GPU" -eq 1 ]; then
+        local probe_status=0
+        gpu_probe_image "$SENSOR_CUDA_DEVICE" || probe_status=$?
+        if [ "$probe_status" -eq 0 ]; then
+            gpu_flags=(--gpus all)
+            if [ "$SENSOR_BACKEND" = "auto" ]; then
+                allow_retry=1
+            fi
+        elif [ "$SENSOR_BACKEND" = "cuda" ]; then
+            die "CUDA 后端不可用（probe 退出码 $probe_status）"
+        else
+            info "[backend] 无可用 GPU；auto 以无 GPU 容器启动"
+            gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
+        fi
+    else
+        gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
+    fi
 
     if [ -n "${DISPLAY:-}" ]; then
         command -v xhost >/dev/null 2>&1 && xhost +local: >/dev/null 2>&1 || true
@@ -232,8 +263,7 @@ main() {
 
     local config_name
     config_name="$(basename "$(realpath "$SENSOR_CONFIG")")"
-    local -a args=(
-        --gpus all
+    local -a base_args=(
         "${COMMON_ARGS[@]}"
         "${LOG_ARGS[@]}"
         "${SENSORSIM_ARGS[@]}"
@@ -241,17 +271,21 @@ main() {
         --entrypoint /opt/robokit/docker/entrypoint.sh
         "$IMAGE" sensorsim /data/scene.pcd "/data/sensor-config/$config_name"
     )
+    local -a args=("${gpu_flags[@]}" "${base_args[@]}")
+    FALLBACK_DOCKER_ARGS=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void "${base_args[@]}")
+    [ -n "$LOG_DIR" ] && DOCKER_TEE_LOG="$LOG_DIR/sensorsim.log"
 
     if [ "$DETACH" -eq 1 ]; then
-        docker run -d "${args[@]}"
+        if [ "$allow_retry" -eq 1 ]; then
+            FALLBACK_DOCKER_ARGS=(-d "${FALLBACK_DOCKER_ARGS[@]}")
+        fi
+        run_docker_with_fallback "$allow_retry" -d "${args[@]}"
         robokit_hold_reservations "$NAME"
         info "SensorSim 容器已启动: $NAME"
         echo "查看日志: docker logs -f $NAME"
         echo "停止: docker rm -f $NAME"
-    elif [ -n "$LOG_DIR" ]; then
-        docker run --rm "${args[@]}" 2>&1 | tee -a "$LOG_DIR/sensorsim.log"
     else
-        docker run --rm "${args[@]}"
+        run_docker_with_fallback "$allow_retry" --rm "${args[@]}"
     fi
 }
 

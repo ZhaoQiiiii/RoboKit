@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a deterministic 10 m x 10 m ground plane PCD for LidarRender tests."""
+"""Generate a deterministic 10 m x 10 m ground plane PCD for legacy LiDAR tests."""
 
 from pathlib import Path
 

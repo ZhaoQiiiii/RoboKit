@@ -1,5 +1,5 @@
 #!/bin/bash
-# 运行 LidarRender 容器：同一容器内启动 TCP renderer + ROS 1 bridge。
+# 运行 legacy LiDAR 容器（SensorSim lidar 模式）：同一容器内启动 TCP renderer + ROS 1 bridge。
 #
 # 用法:
 #   bash scripts/run.sh [选项] <pcd_file>
@@ -11,8 +11,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROBOKIT_REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
-# shellcheck source=../../scripts/lib/port_alloc.sh
-source "$ROBOKIT_REPO_ROOT/scripts/lib/port_alloc.sh"
+# shellcheck source=../../scripts/runtime/run_common.sh
+source "$ROBOKIT_REPO_ROOT/scripts/runtime/run_common.sh"
 IMAGE="${IMAGE:-robokit:latest}"
 NAME="${NAME:-lidar-render}"
 HOST="127.0.0.1"
@@ -29,6 +29,8 @@ SENSOR_CONFIG=""
 DETACH=0
 USE_XVFB=0
 NAME_GIVEN=0
+BACKEND=""
+CUDA_DEVICE=""
 
 usage() {
     cat >&2 <<'EOF'
@@ -46,7 +48,9 @@ usage() {
   --local-cloud-topic T     局部点云话题，默认 /super/sim/cloud_registered
   --global-cloud-topic T    全局点云话题，默认 /super/sim/global_pc
   --frame-id FRAME          点云 frame_id，默认 world
-  --use-xvfb                在容器内用 xvfb-run 软件渲染（无宿主 X11 时）
+  --use-xvfb                兼容参数；独立后端不再需要 Xvfb
+  --backend VALUE           auto/cuda/cpu（高于 YAML，默认 auto）
+  --cuda-device ID          非负整数，默认 0
   -d, --detach              后台运行；默认前台运行且退出后删除容器
   -h, --help
 
@@ -117,6 +121,16 @@ while [ "$#" -gt 0 ]; do
             USE_XVFB=1
             shift
             ;;
+        --backend)
+            [ "$#" -ge 2 ] || { echo "错误: --backend 需要参数" >&2; exit 2; }
+            BACKEND="$2"
+            shift 2
+            ;;
+        --cuda-device)
+            [ "$#" -ge 2 ] || { echo "错误: --cuda-device 需要参数" >&2; exit 2; }
+            CUDA_DEVICE="$2"
+            shift 2
+            ;;
         -d|--detach)
             DETACH=1
             shift
@@ -158,6 +172,8 @@ if [ -n "$SENSOR_CONFIG" ]; then
     [ "$NAME_GIVEN" -eq 1 ] && sensor_args+=(--name "$NAME")
     [ "$USE_XVFB" -eq 1 ] && sensor_args+=(--use-xvfb)
     [ "$DETACH" -eq 1 ] && sensor_args+=(--detach)
+    [ -n "$BACKEND" ] && sensor_args+=(--backend "$BACKEND")
+    [ -n "$CUDA_DEVICE" ] && sensor_args+=(--cuda-device "$CUDA_DEVICE")
     exec bash "$ROBOKIT_REPO_ROOT/scripts/runtime/run_sensorsim.sh" "${sensor_args[@]}"
 fi
 
@@ -178,7 +194,41 @@ if docker container inspect "$NAME" >/dev/null 2>&1; then
     echo "先运行: bash $ROOT/scripts/stop.sh $NAME" >&2
     exit 1
 fi
-command -v nvidia-smi >/dev/null 2>&1 || echo "提示: 未找到 nvidia-smi，容器可能无法使用 GPU" >&2
+# Resolve the legacy backend from the host config (same priority parser as
+# the SensorSim entry) and decide whether this container needs a GPU.
+LEGACY_CONFIG="$PARAMS_ABS"
+if [ -z "$LEGACY_CONFIG" ] && [ -f "$ROBOKIT_REPO_ROOT/configs/sensorsim.yaml" ]; then
+    LEGACY_CONFIG="$ROBOKIT_REPO_ROOT/configs/sensorsim.yaml"
+fi
+if [ -n "$LEGACY_CONFIG" ]; then
+    sensor_backend_resolve LIDAR "$LEGACY_CONFIG" "$BACKEND" "$CUDA_DEVICE"
+else
+    case "${BACKEND:-auto}" in
+        cpu) LIDAR_BACKEND=cpu; LIDAR_NEEDS_GPU=0 ;;
+        cuda) LIDAR_BACKEND=cuda; LIDAR_NEEDS_GPU=1 ;;
+        auto|"") LIDAR_BACKEND=auto; LIDAR_NEEDS_GPU=1 ;;
+        *) echo "错误: --backend 必须是 auto/cuda/cpu: $BACKEND" >&2; exit 2 ;;
+    esac
+    LIDAR_CUDA_DEVICE="${CUDA_DEVICE:-0}"
+fi
+local_gpu_flags=()
+allow_retry=0
+if [ "$LIDAR_NEEDS_GPU" -eq 1 ]; then
+    probe_status=0
+    gpu_probe_image "$LIDAR_CUDA_DEVICE" || probe_status=$?
+    if [ "$probe_status" -eq 0 ]; then
+        local_gpu_flags=(--gpus all)
+        [ "$LIDAR_BACKEND" = "auto" ] && allow_retry=1
+    elif [ "$LIDAR_BACKEND" = "cuda" ]; then
+        echo "错误: CUDA 后端不可用（probe 退出码 $probe_status）" >&2
+        exit 1
+    else
+        echo "==> [backend] 无可用 GPU；auto 以无 GPU 容器启动"
+        local_gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
+    fi
+else
+    local_gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
+fi
 if command -v xhost >/dev/null 2>&1; then
     xhost +local: >/dev/null 2>&1 || true
 fi
@@ -199,7 +249,7 @@ POSE_PORT="${ROBOKIT_PORTS[0]}"
 CLOUD_PORT="${ROBOKIT_PORTS[1]}"
 echo "[ports] lidar pose=$POSE_PORT cloud=$CLOUD_PORT"
 
-DOCKER_ARGS=(run --gpus all --net=host)
+DOCKER_ARGS=(run --net=host)
 if [ "$DETACH" -eq 1 ]; then
     DOCKER_ARGS+=(-d --name "$NAME")
 else
@@ -218,6 +268,8 @@ DOCKER_ARGS+=(
     -e "LIDAR_GLOBAL_TOPIC=$GLOBAL_TOPIC"
     -e "LIDAR_FRAME_ID=$FRAME_ID"
     -e "LIDAR_USE_XVFB=$USE_XVFB"
+    -e "LIDAR_BACKEND=$LIDAR_BACKEND"
+    -e "LIDAR_CUDA_DEVICE=$LIDAR_CUDA_DEVICE"
 )
 if [ -n "${ROS_MASTER_URI:-}" ]; then
     DOCKER_ARGS+=(-e "ROS_MASTER_URI=$ROS_MASTER_URI")
@@ -242,7 +294,11 @@ if [ "$USE_XVFB" -eq 1 ]; then
 fi
 
 DOCKER_ARGS+=("$IMAGE" lidar /data/scene.pcd)
-docker "${DOCKER_ARGS[@]}"
+DOCKER_ARGS=(run "${local_gpu_flags[@]}" "${DOCKER_ARGS[@]:1}")
+gpu_count="${#local_gpu_flags[@]}"
+FALLBACK_DOCKER_ARGS=(run --runtime=runc -e NVIDIA_VISIBLE_DEVICES=void
+    "${DOCKER_ARGS[@]:$((1 + gpu_count))}")
+run_docker_with_fallback "$allow_retry" "${DOCKER_ARGS[@]}"
 
 if [ "$DETACH" -eq 1 ]; then
     robokit_hold_reservations "$NAME"

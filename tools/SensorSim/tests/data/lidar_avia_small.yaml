@@ -1,0 +1,15 @@
+# Small AVIA image: the ±linestep neighbour writes fall outside the image and
+# must be skipped, not written through an unchecked index.
+is_360lidar: true
+polar_resolution: 10.0
+downsample_res: 0.5
+vertical_fov: 30.0
+sensing_blind: 0.1
+sensing_horizon: 10.0
+sensing_rate: 10
+lidar_type: 1
+depth_image_en: false
+inf_point_en: false
+print_time_consumption: false
+pcd_name: ""
+pcd_path: ""
