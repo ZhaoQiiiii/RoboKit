@@ -31,7 +31,14 @@ require_image() {
 # Fills COMMON_ARGS with the flags shared by the GPU containers.
 # The caller appends -m/--gpus, --name, --rm and the tool-specific mounts.
 common_container_args() {
-    COMMON_ARGS=(--net=host -e QT_X11_NO_MITSHM=1 -e NVIDIA_DRIVER_CAPABILITIES=all)
+    COMMON_ARGS=(--net="${ROBOKIT_NETWORK:-host}"
+                 -e QT_X11_NO_MITSHM=1 -e NVIDIA_DRIVER_CAPABILITIES=all)
+    if [ -n "${ROBOKIT_IPC:-}" ]; then
+        COMMON_ARGS+=(--ipc="$ROBOKIT_IPC")
+    fi
+    if [ -n "${ROBOKIT_USER:-}" ]; then
+        COMMON_ARGS+=(--user "$ROBOKIT_USER")
+    fi
     if [ -n "${DISPLAY:-}" ]; then
         COMMON_ARGS+=(-e "DISPLAY=$DISPLAY" -v "/tmp/.X11-unix:/tmp/.X11-unix:rw")
     fi

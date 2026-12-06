@@ -102,6 +102,7 @@ class LaunchConfigTest(unittest.TestCase):
                     rerun_config=None, sensor_pcd=None):
         write_sensor_config(self.sensor_config, sensorsim_mode)
         config = {
+            "profile": "robokit",
             "name": "launch-test",
             "tools": tools,
             "sensorsim": {
@@ -120,7 +121,7 @@ class LaunchConfigTest(unittest.TestCase):
                 config["lidar"]["config"] = lidar_config
         if rerun_config is not None:
             config["rerun"] = {"config": rerun_config}
-        path = self.directory / "robokit.yaml"
+        path = self.directory / "base.yaml"
         path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
         return path
 
@@ -190,12 +191,13 @@ class LaunchConfigTest(unittest.TestCase):
         values = parse_assignments(result.stdout)
         self.assertEqual(values["CFG_LIDAR_CONFIG"], str(lidar_config))
 
-    def test_default_lidar_config_is_empty(self):
+    def test_default_lidar_config_uses_sensorsim_config(self):
         config = self.main_config(["lidar"])
         result = self.run_read_config(config)
         self.assertEqual(result.returncode, 0, result.stderr)
         values = parse_assignments(result.stdout)
-        self.assertEqual(values["CFG_LIDAR_CONFIG"], "")
+        self.assertEqual(
+            values["CFG_LIDAR_CONFIG"], str(self.sensor_config))
 
     def test_lidar_dispatch_mounts_sensor_config(self):
         lidar_config = self.directory / "lidar-sensors.yaml"
@@ -208,14 +210,13 @@ class LaunchConfigTest(unittest.TestCase):
             "-v %s:/data/lidar-config.yaml:ro" % lidar_config, text)
         self.assertIn("LIDAR_CONFIG=/data/lidar-config.yaml", text)
 
-    def test_lidar_dispatch_defaults_to_sensorsim_yaml(self):
+    def test_lidar_dispatch_defaults_to_sensorsim_config(self):
         config = self.main_config(["lidar"])
         dispatch = self.run_dispatcher(config)
         self.assertEqual(dispatch.returncode, 0, dispatch.stderr)
         text = self.docker_text()
-        default_config = ROBO / "configs" / "sensorsim.yaml"
         self.assertIn(
-            "-v %s:/data/lidar-config.yaml:ro" % default_config, text)
+            "-v %s:/data/lidar-config.yaml:ro" % self.sensor_config, text)
         self.assertIn("LIDAR_CONFIG=/data/lidar-config.yaml", text)
 
     def test_gsplat_config_path_is_emitted(self):
@@ -239,7 +240,7 @@ class LaunchConfigTest(unittest.TestCase):
         dispatch = self.run_dispatcher(config)
         self.assertEqual(dispatch.returncode, 0, dispatch.stderr)
         text = self.docker_text()
-        default_config = ROBO / "configs" / "gsplat.yaml"
+        default_config = ROBO / "logs" / "configs" / "gsplat.yaml"
         self.assertIn(
             "-v %s:/opt/gsplat-render/config/params.yaml:ro" % default_config,
             text)
@@ -454,10 +455,10 @@ class LaunchConfigTest(unittest.TestCase):
 
     def test_config_layout_is_centralized(self):
         for name in ("gsplat.yaml", "rerun.yaml", "sensorsim.yaml"):
-            self.assertTrue((ROBO / "configs" / name).is_file(), name)
-
-        sensorsim = yaml.safe_load(
-            (ROBO / "configs" / "sensorsim.yaml").read_text(encoding="utf-8"))
+            self.assertFalse((ROBO / "configs" / name).exists(), name)
+        base = yaml.safe_load(
+            (ROBO / "configs" / "base.yaml").read_text(encoding="utf-8"))
+        sensorsim = base["sensorsim"]["params"]
         self.assertIn("marsim", sensorsim["lidar"])
         self.assertNotIn("config", sensorsim["lidar"])
 
@@ -471,15 +472,15 @@ class LaunchConfigTest(unittest.TestCase):
         self.assertFalse(
             (ROOT.parent / "RerunBridge" / "config" / "example.yaml").exists())
 
-        result = self.run_read_config(ROBO / "configs" / "robokit.example.yaml")
+        result = self.run_read_config(ROBO / "configs" / "base.yaml")
         self.assertEqual(result.returncode, 0, result.stderr)
         values = parse_assignments(result.stdout)
-        self.assertEqual(values["CFG_GS_CONFIG"],
-                         str(ROBO / "configs" / "gsplat.yaml"))
-        self.assertEqual(values["ROBOKIT_RERUN_CONFIG"],
-                         str(ROBO / "configs" / "rerun.yaml"))
-        self.assertEqual(values["CFG_SENSORSIM_CONFIG"],
-                         str(ROBO / "configs" / "sensorsim.yaml"))
+        self.assertTrue(
+            values["CFG_GS_CONFIG"].endswith("gsplat.resolved.yaml"))
+        self.assertTrue(
+            values["ROBOKIT_RERUN_CONFIG"].endswith("rerun.resolved.yaml"))
+        self.assertTrue(
+            values["CFG_SENSORSIM_CONFIG"].endswith("sensorsim.resolved.yaml"))
 
     def test_port_alloc_helper(self):
         result = subprocess.run(

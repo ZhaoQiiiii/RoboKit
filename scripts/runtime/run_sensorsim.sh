@@ -190,6 +190,9 @@ sensorsim_prepare_args() {
         -v "$pcd_abs:/data/scene.pcd:ro"
         -v "$config_dir:/data/sensor-config:ro"
     )
+    if [ -n "${SENSOR_HOST:-}" ]; then
+        SENSORSIM_ARGS+=(-e "SENSOR_HOST=$SENSOR_HOST")
+    fi
     if [ -n "${SENSOR_CLOUD_PORT:-}" ]; then
         SENSORSIM_ARGS+=(-e "SENSOR_CLOUD_PORT=$SENSOR_CLOUD_PORT")
     fi

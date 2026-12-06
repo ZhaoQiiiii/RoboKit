@@ -31,7 +31,14 @@ ROOT = Path(__file__).resolve().parent.parent
 ROBOKIT_ROOT = ROOT.parent.parent
 RUNTIME = ROOT / "runtime"
 DEFAULT_BINARY = ROOT / "build" / "sensor_sim_tcp"
-DEFAULT_CONFIG = ROBOKIT_ROOT / "configs" / "sensorsim.yaml"
+DEFAULT_CONFIG = ROBOKIT_ROOT / "logs" / "configs" / "sensorsim.yaml"
+if not DEFAULT_CONFIG.is_file():
+    subprocess.run(
+        [sys.executable,
+         str(ROBOKIT_ROOT / "scripts" / "lib" / "render_default_configs.py"),
+         str(ROBOKIT_ROOT / "configs" / "base.yaml"),
+         str(DEFAULT_CONFIG.parent), "--tool", "sensorsim"],
+        check=True)
 
 sys.path.insert(0, str(RUNTIME))
 

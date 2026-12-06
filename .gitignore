@@ -16,6 +16,8 @@ __pycache__/
 /tools/SensorSim/tests/data/small_map.pcd
 
 # ==================== 运行时数据 ====================
+# 从 configs/robokit.yaml 生成的镜像默认工具配置
+/docker/generated-configs/
 logs/
 *.log
 /bbox_result.json

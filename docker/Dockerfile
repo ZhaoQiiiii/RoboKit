@@ -204,7 +204,8 @@ COPY --from=gsplat-builder /opt/rerun-venv /opt/rerun-venv
 
 WORKDIR /opt/gsplat-render
 COPY tools/GsplatRender/runtime/ ./runtime/
-COPY configs/gsplat.yaml ./config/params.yaml
+# 工具默认配置由 scripts/build.sh 从 configs/robokit.yaml 生成。
+COPY docker/generated-configs/gsplat.yaml ./config/params.yaml
 COPY tools/GsplatRender/scripts/ ./scripts/
 COPY tools/GsplatRender/README.md tools/GsplatRender/LICENSE ./
 
@@ -215,13 +216,13 @@ COPY tools/SensorSim/marsim_render/config/ /opt/sensor-sim/marsim_render/config/
 COPY tools/SensorSim/config/ /opt/sensor-sim/config/
 COPY tools/SensorSim/runtime/ /opt/sensor-sim/runtime/
 COPY tools/SensorSim/README.md tools/SensorSim/README-SOURCE.md /opt/sensor-sim/
-COPY configs/ /opt/robokit/config/
+COPY docker/generated-configs/sensorsim.yaml /opt/robokit/config/sensorsim.yaml
 # 旧路径保留为兼容链接；entrypoint 与旧脚本仍可访问 /opt/lidar-render。
 RUN ln -sfn /opt/sensor-sim /opt/lidar-render
 
 COPY tools/RerunBridge /opt/rerun-bridge
-COPY configs/rerun.yaml /opt/rerun-bridge/config/example.yaml
-COPY configs/rerun.yaml /opt/rerun-bridge/config/rerun.yaml
+COPY docker/generated-configs/rerun.yaml /opt/rerun-bridge/config/example.yaml
+COPY docker/generated-configs/rerun.yaml /opt/rerun-bridge/config/rerun.yaml
 COPY docker/entrypoint.sh /opt/robokit/docker/entrypoint.sh
 # 渲染器直接调用时用它分配空闲端口。
 COPY scripts/lib/port_alloc.sh /opt/robokit/scripts/lib/port_alloc.sh

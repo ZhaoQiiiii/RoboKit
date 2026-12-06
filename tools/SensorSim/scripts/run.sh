@@ -56,7 +56,7 @@ usage() {
 
 示例:
   bash scripts/run.sh /path/scene.pcd
-  bash scripts/run.sh --sensor-config configs/sensorsim.yaml /path/scene.pcd
+  bash scripts/run.sh --sensor-config logs/configs/sensorsim.yaml /path/scene.pcd
   bash scripts/run.sh --detach --params /path/params.yaml /path/scene.pcd
   bash scripts/run.sh --use-xvfb /path/scene.pcd
 EOF
@@ -197,8 +197,12 @@ fi
 # Resolve the legacy backend from the host config (same priority parser as
 # the SensorSim entry) and decide whether this container needs a GPU.
 LEGACY_CONFIG="$PARAMS_ABS"
-if [ -z "$LEGACY_CONFIG" ] && [ -f "$ROBOKIT_REPO_ROOT/configs/sensorsim.yaml" ]; then
-    LEGACY_CONFIG="$ROBOKIT_REPO_ROOT/configs/sensorsim.yaml"
+if [ -z "$LEGACY_CONFIG" ]; then
+    python3 "$ROBOKIT_REPO_ROOT/scripts/lib/render_default_configs.py" \
+        "$ROBOKIT_REPO_ROOT/configs/base.yaml" \
+        "$ROBOKIT_REPO_ROOT/logs/configs" --tool sensorsim >/dev/null \
+        || { echo "错误: 无法从 configs/base.yaml 生成 sensorsim 配置" >&2; exit 1; }
+    LEGACY_CONFIG="$ROBOKIT_REPO_ROOT/logs/configs/sensorsim.yaml"
 fi
 if [ -n "$LEGACY_CONFIG" ]; then
     sensor_backend_resolve LIDAR "$LEGACY_CONFIG" "$BACKEND" "$CUDA_DEVICE"

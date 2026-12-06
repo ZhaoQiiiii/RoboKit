@@ -20,7 +20,14 @@ TOOLS_ROOT = Path(__file__).resolve().parent.parent
 ROBOKIT_ROOT = TOOLS_ROOT.parent.parent
 BINARY = Path(os.environ.get("LIDAR_RENDER_BINARY",
                              str(TOOLS_ROOT / "build" / "lidar_render_tcp")))
-CONFIG = ROBOKIT_ROOT / "configs" / "sensorsim.yaml"
+CONFIG = ROBOKIT_ROOT / "logs" / "configs" / "sensorsim.yaml"
+if not CONFIG.is_file():
+    subprocess.run(
+        [sys.executable,
+         str(ROBOKIT_ROOT / "scripts" / "lib" / "render_default_configs.py"),
+         str(ROBOKIT_ROOT / "configs" / "base.yaml"),
+         str(CONFIG.parent), "--tool", "sensorsim"],
+        check=True)
 FLAT_CONFIG = TOOLS_ROOT / "tests" / "data" / "marsim_params.yaml"
 PCD = TOOLS_ROOT / "tests" / "data" / "small_map.pcd"
 

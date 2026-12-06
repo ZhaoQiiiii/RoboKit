@@ -14,7 +14,13 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 BINARY="${SENSOR_SIM_BINARY:-$ROOT/build/sensor_sim_tcp}"
-CONFIG="${SENSOR_CONFIG:-$ROOT/../../configs/sensorsim.yaml}"
+ROBOKIT_ROOT="$(cd "$ROOT/../.." && pwd)"
+CONFIG="${SENSOR_CONFIG:-$ROBOKIT_ROOT/logs/configs/sensorsim.yaml}"
+if [ ! -f "$CONFIG" ]; then
+    python3 "$ROBOKIT_ROOT/scripts/lib/render_default_configs.py" \
+        "$ROBOKIT_ROOT/configs/base.yaml" \
+        "$ROBOKIT_ROOT/logs/configs" --tool sensorsim >/dev/null
+fi
 MAP=""
 BACKEND="auto"
 

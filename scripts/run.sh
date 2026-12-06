@@ -4,9 +4,9 @@
 # stays on the host and is started separately.
 #
 # Usage:
-#   bash scripts/run.sh --config FILE
+#   bash scripts/run.sh --config FILE [--overlay FILE]... [--resolved-out DIR]
 #
-# 配置字段见 configs/robokit.example.yaml。相对路径按配置文件所在目录解析。
+# 配置字段见 configs/base.yaml。相对路径按配置文件所在目录解析。
 # tools 缺省为 [gsplat, lidar, rerun]；容器名取自 name（默认 robokit）。
 #
 # 环境变量:
@@ -27,7 +27,11 @@ source "$ROOT/scripts/runtime/run_rerun_bridge.sh"
 
 usage() {
     cat >&2 <<'EOF'
-用法: bash scripts/run.sh --config FILE
+用法: bash scripts/run.sh --config FILE [--overlay FILE]... [--resolved-out DIR]
+
+  --config FILE      完整配置，或 extends: base.yaml 的覆盖文件
+  --overlay FILE     额外叠加配置，可重复；按出现顺序合并
+  --resolved-out DIR 写入合并后的 run_config.resolved.json 与 sources.json
 
 配置字段:
   name               容器名，默认 robokit
@@ -36,22 +40,23 @@ usage() {
   tools              要启动的工具：[gsplat, lidar, rerun, sensorsim]，默认 [gsplat, lidar, rerun]
   log_dir            宿主日志目录（可选）
   gsplat.ply         PLY 场景（启用 gsplat 时必填）
-  gsplat.config      Gsplat 渲染参数（可选，默认 configs/gsplat.yaml）
+  gsplat.params      Gsplat 渲染参数（内嵌；也可用 gsplat.config 指向宿主文件）
   gsplat.odom_topic  odom 话题（可选）
   lidar.pcd          PCD 或点云 PLY（启用 lidar 时必填）
-  lidar.config       legacy lidar 的 marsim 配置（可选，默认 configs/sensorsim.yaml）
+  lidar.params       legacy lidar 参数（可选，默认复用 sensorsim.params）
   lidar.*            odom_topic / local_topic / global_topic / use_xvfb
   sensorsim.pcd      PCD 或点云 PLY（启用 sensorsim 时必填）
-  sensorsim.config   传感器 YAML（启用 sensorsim 时必填，示例为 configs/sensorsim.yaml）
+  sensorsim.params   传感器参数（启用 sensorsim 时必填，或用 sensorsim.config）
   sensorsim.use_xvfb 没有 DISPLAY 时用 xvfb-run
   rerun.*            配置名或路径，以及对应话题/频率覆盖值
 
-相对路径按配置文件所在目录解析。示例见 configs/robokit.example.yaml。
+相对路径按配置文件所在目录解析。示例见 configs/base.yaml。
 EOF
 }
 
 main() {
     local config_file=""
+    local -a config_reader_args=()
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --config)
@@ -59,12 +64,22 @@ main() {
                 config_file="$2"
                 shift 2
                 ;;
+            --overlay)
+                [ "$#" -ge 2 ] || { echo "错误: --overlay 需要参数" >&2; exit 2; }
+                config_reader_args+=(--overlay "$2")
+                shift 2
+                ;;
+            --resolved-out)
+                [ "$#" -ge 2 ] || { echo "错误: --resolved-out 需要参数" >&2; exit 2; }
+                config_reader_args+=(--resolved-out "$2")
+                shift 2
+                ;;
             -h|--help)
                 usage
                 exit 0
                 ;;
             *)
-                echo "错误: 未知参数 $1（只接受 --config FILE）" >&2
+                echo "错误: 未知参数 $1（只接受 --config/--overlay/--resolved-out）" >&2
                 usage
                 exit 2
                 ;;
@@ -75,7 +90,8 @@ main() {
     [ -f "$config_file" ] || { echo "错误: 配置文件不存在: $config_file" >&2; exit 2; }
 
     local config_out
-    if ! config_out="$(python3 "$ROOT/scripts/lib/read_config.py" "$config_file")"; then
+    if ! config_out="$(python3 "$ROOT/scripts/lib/read_config.py" \
+            "$config_file" "${config_reader_args[@]}")"; then
         exit 2
     fi
     eval "$config_out"
@@ -184,44 +200,56 @@ main() {
 
     common_container_args
     log_mount_args
+    local extra_mount extra_env_value
+    for extra_mount in "${CFG_EXTRA_MOUNTS[@]}"; do
+        COMMON_ARGS+=(-v "$extra_mount")
+    done
+    for extra_env_value in "${CFG_EXTRA_ENV[@]}"; do
+        COMMON_ARGS+=(-e "$extra_env_value")
+    done
 
-    # GPU exposure: gsplat always needs a GPU and never downgrades the whole
-    # container; SensorSim/legacy auto may fall back to a CPU container when
-    # the probe fails, strict cuda fails.
+    # GPU exposure: an explicit container.gpus wins; otherwise gsplat always
+    # needs a GPU and never downgrades the whole container, while
+    # SensorSim/legacy auto may fall back to a CPU container when the probe
+    # fails; strict cuda fails.
     local -a gpu_flags=()
     local allow_retry=0
     local sensor_needs_gpu=0
     local strict_cuda=0
-    if [ "$run_sensorsim" -eq 1 ] && [ "${SENSOR_NEEDS_GPU:-0}" -eq 1 ]; then
-        sensor_needs_gpu=1
-        [ "${SENSOR_BACKEND:-auto}" = "cuda" ] && strict_cuda=1
-    fi
-    if [ "$run_lidar" -eq 1 ] && [ "${LIDAR_NEEDS_GPU:-0}" -eq 1 ]; then
-        sensor_needs_gpu=1
-        [ "${LIDAR_BACKEND:-auto}" = "cuda" ] && strict_cuda=1
-    fi
-    if [ "$run_gs" -eq 1 ]; then
-        gpu_flags=(--gpus all)
-    elif [ "$sensor_needs_gpu" -eq 1 ]; then
-        local probe_device=0
-        if [ "$run_sensorsim" -eq 1 ]; then
-            probe_device="${SENSOR_CUDA_DEVICE:-0}"
-        else
-            probe_device="${LIDAR_CUDA_DEVICE:-0}"
+    if [ -n "${ROBOKIT_GPUS:-}" ] && [ "$ROBOKIT_GPUS" != "auto" ]; then
+        gpu_flags=(--gpus "$ROBOKIT_GPUS")
+    else
+        if [ "$run_sensorsim" -eq 1 ] && [ "${SENSOR_NEEDS_GPU:-0}" -eq 1 ]; then
+            sensor_needs_gpu=1
+            [ "${SENSOR_BACKEND:-auto}" = "cuda" ] && strict_cuda=1
         fi
-        local probe_status=0
-        gpu_probe_image "$probe_device" || probe_status=$?
-        if [ "$probe_status" -eq 0 ]; then
+        if [ "$run_lidar" -eq 1 ] && [ "${LIDAR_NEEDS_GPU:-0}" -eq 1 ]; then
+            sensor_needs_gpu=1
+            [ "${LIDAR_BACKEND:-auto}" = "cuda" ] && strict_cuda=1
+        fi
+        if [ "$run_gs" -eq 1 ]; then
             gpu_flags=(--gpus all)
-            [ "$strict_cuda" -eq 0 ] && allow_retry=1
-        elif [ "$strict_cuda" -eq 1 ]; then
-            die "CUDA 后端不可用（probe 退出码 $probe_status）"
+        elif [ "$sensor_needs_gpu" -eq 1 ]; then
+            local probe_device=0
+            if [ "$run_sensorsim" -eq 1 ]; then
+                probe_device="${SENSOR_CUDA_DEVICE:-0}"
+            else
+                probe_device="${LIDAR_CUDA_DEVICE:-0}"
+            fi
+            local probe_status=0
+            gpu_probe_image "$probe_device" || probe_status=$?
+            if [ "$probe_status" -eq 0 ]; then
+                gpu_flags=(--gpus all)
+                [ "$strict_cuda" -eq 0 ] && allow_retry=1
+            elif [ "$strict_cuda" -eq 1 ]; then
+                die "CUDA 后端不可用（probe 退出码 $probe_status）"
+            else
+                info "[backend] 无可用 GPU；auto 以无 GPU 容器启动"
+                gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
+            fi
         else
-            info "[backend] 无可用 GPU；auto 以无 GPU 容器启动"
             gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
         fi
-    else
-        gpu_flags=(--runtime=runc -e NVIDIA_VISIBLE_DEVICES=void)
     fi
     local -a args=(--rm "${COMMON_ARGS[@]}" "${LOG_ARGS[@]}" "${gpu_flags[@]}")
     args+=("${RERUN_ARGS[@]}" "${GS_ARGS[@]}" "${LIDAR_ARGS[@]}" \
@@ -233,6 +261,7 @@ main() {
         args+=(both /data/scene.ply /data/scene.pcd)
     elif [ "$run_gs" -eq 1 ]; then
         args+=(gsplat /data/scene.ply)
+        args+=("${CFG_GS_EXTRA_ARGS[@]}")
     elif [ "$run_lidar" -eq 1 ]; then
         args+=(lidar /data/scene.pcd)
     else

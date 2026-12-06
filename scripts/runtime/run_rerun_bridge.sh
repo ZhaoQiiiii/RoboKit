@@ -34,7 +34,7 @@ usage() {
 通过 ROBOKIT_RERUN_* 环境变量传 bridge 配置，例如:
   ROBOKIT_RERUN_CLOUD_TOPICS="/lidar/points@/world/robot/lidar"
 
-话题配置也可以写在 configs/rerun.yaml；内置 example 来自镜像内的同一份配置。
+话题配置也可以写在 configs/base.yaml 的 rerun.params；内置 example 来自镜像内的生成副本。
 用 --config 选择；显式环境变量优先。
 
 选项:

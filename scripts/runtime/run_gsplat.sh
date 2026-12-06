@@ -10,7 +10,7 @@
 #   --name NAME       容器名，默认 robokit-gsplat
 #   --ply FILE        PLY 场景（必填）
 #   --odom-topic T    GsplatRender 订阅的 odom 话题，默认 /super/sim/lidar_slam/odom
-#   --config FILE     渲染参数 YAML（默认 configs/gsplat.yaml）
+#   --config FILE     渲染参数 YAML（缺省从 configs/base.yaml 的 gsplat.params 生成）
 #   --log-dir DIR     宿主日志目录；设置后写 gsplat_renderer.log
 #   -d, --detach      后台运行；默认前台运行且退出后删除容器
 #   -- ARGS...        其余参数原样传给 gsplat_render_tcp.py
@@ -36,7 +36,7 @@ usage() {
   --name NAME       容器名，默认 robokit-gsplat
   --ply FILE        PLY 场景（必填）
   --odom-topic T    odom 话题，默认 /super/sim/lidar_slam/odom
-  --config FILE     渲染参数 YAML（默认 configs/gsplat.yaml）
+  --config FILE     渲染参数 YAML（缺省从 configs/base.yaml 生成）
   --log-dir DIR     宿主日志目录；设置后写 gsplat_renderer.log
   -d, --detach      后台运行
   -- ARGS...        其余参数原样传给 gsplat_render_tcp.py
@@ -54,8 +54,12 @@ gsplat_prepare_args() {
 
     [ -f "$ply_abs" ] || die "PLY 文件不存在: $ply_abs"
 
-    if [ -z "$config_abs" ] && [ -f "$ROBOKIT_ROOT/configs/gsplat.yaml" ]; then
-        config_abs="$ROBOKIT_ROOT/configs/gsplat.yaml"
+    if [ -z "$config_abs" ] && [ -f "$ROBOKIT_ROOT/configs/base.yaml" ]; then
+        python3 "$ROBOKIT_ROOT/scripts/lib/render_default_configs.py" \
+            "$ROBOKIT_ROOT/configs/base.yaml" \
+            "$ROBOKIT_ROOT/logs/configs" --tool gsplat >/dev/null \
+            || die "无法从 configs/base.yaml 生成 gsplat 配置"
+        config_abs="$ROBOKIT_ROOT/logs/configs/gsplat.yaml"
     fi
     if [ -n "$config_abs" ]; then
         [ -f "$config_abs" ] || die "Gsplat 配置不存在: $config_abs"
@@ -76,6 +80,9 @@ gsplat_prepare_args() {
         -e "GSPLAT_ODOM_TOPIC=$odom_topic"
         -v "$ply_abs:/data/scene.ply:ro"
     )
+    if [ -n "${GSPLAT_HOST:-}" ]; then
+        GS_ARGS+=(-e "GSPLAT_HOST=$GSPLAT_HOST")
+    fi
     if [ -n "$config_abs" ]; then
         GS_ARGS+=(
             -v "$config_abs:/opt/gsplat-render/config/params.yaml:ro"

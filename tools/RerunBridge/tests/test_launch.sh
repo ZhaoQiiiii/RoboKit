@@ -63,6 +63,7 @@ out=$(bash -c 'source "$1"; type main >/dev/null && echo sourced' _ \
 printf 'version: 1\nstreams: []\n' >"$CFG/my bridge.yaml"
 cat >"$CFG/default.yaml" <<EOF
 name: rb-default
+profile: robokit
 gsplat:
   ply: ./my scene.ply
 lidar:
@@ -93,6 +94,7 @@ assert_absent "<-d>"
 # --- no DISPLAY means the lidar container gets LIDAR_USE_XVFB=1 ---
 cat >"$CFG/lidar-only.yaml" <<EOF
 name: rb-lidar
+profile: robokit
 tools: [lidar]
 lidar:
   pcd: "./my scene.pcd"
@@ -105,6 +107,7 @@ assert_absent "<DISPLAY="
 # --- tools subset + detach + custom topic ---
 cat >"$CFG/single.yaml" <<EOF
 name: rb-single
+profile: robokit
 detach: true
 tools: [gsplat]
 gsplat:
@@ -123,6 +126,7 @@ assert_absent "LIDAR_"
 
 cat >"$CFG/rerun-only.yaml" <<EOF
 name: rb-rerun
+profile: robokit
 tools: [rerun]
 rerun:
   config: ./my bridge.yaml
@@ -138,6 +142,7 @@ assert_absent "<--gpus>"
 # --- validation: missing required path / unknown tool ---
 cat >"$CFG/missing.yaml" <<EOF
 name: rb-bad
+profile: robokit
 tools: [gsplat, lidar]
 lidar:
   pcd: ./my scene.pcd
@@ -151,6 +156,7 @@ grep -qi "ply" "$TMP/err"
 [ ! -s "$DOCKER_LOG" ]
 
 cat >"$CFG/unknown.yaml" <<EOF
+profile: robokit
 tools: [gsplat, radar]
 gsplat:
   ply: ./my scene.ply
@@ -229,6 +235,7 @@ chmod +x "$TMP/bun"
 
 cat >"$CFG/toolbox.yaml" <<EOF
 name: rb-toolbox
+profile: robokit
 tools: [rerun]
 rerun:
   config: example
@@ -246,6 +253,7 @@ fi
 
 cat >"$CFG/toolbox-only.yaml" <<EOF
 name: rb-toolbox-only
+profile: robokit
 tools: []
 toolbox: true
 log_dir: $TMP/tlogs

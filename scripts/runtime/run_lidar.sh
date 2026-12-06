@@ -12,7 +12,7 @@
 #   --odom-topic T     订阅的 odom 话题，默认 /super/sim/lidar_slam/odom
 #   --local-topic T    局部点云输出话题，默认 /super/sim/cloud_registered
 #   --global-topic T   全局点云输出话题，默认 /super/sim/global_pc
-#   --config FILE      legacy lidar 的 marsim 配置（默认 configs/sensorsim.yaml）
+#   --config FILE      legacy lidar 配置（缺省从 configs/base.yaml 生成）
 #   --use-xvfb         没有 DISPLAY 时用 xvfb-run
 #   --log-dir DIR      宿主日志目录；设置后写 lidar_render.log
 #   -d, --detach       后台运行；默认前台运行且退出后删除容器
@@ -44,7 +44,7 @@ usage() {
   --odom-topic T     odom 话题，默认 /super/sim/lidar_slam/odom
   --local-topic T    局部点云输出话题，默认 /super/sim/cloud_registered
   --global-topic T   全局点云输出话题，默认 /super/sim/global_pc
-  --config FILE      legacy lidar 的 marsim 配置（默认 configs/sensorsim.yaml）
+  --config FILE      legacy lidar 配置（缺省从 configs/base.yaml 生成）
   --use-xvfb         兼容参数；独立后端不再需要 Xvfb
   --backend VALUE    auto/cuda/cpu（高于 YAML，默认 auto）
   --cuda-device ID   非负整数，默认 0
@@ -71,8 +71,12 @@ lidar_prepare_args() {
 
     [ -f "$pcd_abs" ] || die "场景文件不存在: $pcd_abs"
 
-    if [ -z "$config_abs" ] && [ -f "$ROBOKIT_ROOT/configs/sensorsim.yaml" ]; then
-        config_abs="$ROBOKIT_ROOT/configs/sensorsim.yaml"
+    if [ -z "$config_abs" ] && [ -f "$ROBOKIT_ROOT/configs/base.yaml" ]; then
+        python3 "$ROBOKIT_ROOT/scripts/lib/render_default_configs.py" \
+            "$ROBOKIT_ROOT/configs/base.yaml" \
+            "$ROBOKIT_ROOT/logs/configs" --tool sensorsim >/dev/null \
+            || die "无法从 configs/base.yaml 生成 sensorsim 配置"
+        config_abs="$ROBOKIT_ROOT/logs/configs/sensorsim.yaml"
     fi
     if [ -n "$config_abs" ]; then
         [ -f "$config_abs" ] || die "lidar 配置不存在: $config_abs"
@@ -99,6 +103,12 @@ lidar_prepare_args() {
         -e "LIDAR_BACKEND=$LIDAR_BACKEND"
         -e "LIDAR_CUDA_DEVICE=$LIDAR_CUDA_DEVICE"
     )
+    if [ -n "${LIDAR_HOST:-}" ]; then
+        LIDAR_ARGS+=(-e "LIDAR_HOST=$LIDAR_HOST")
+    fi
+    if [ -n "${LIDAR_FRAME_ID:-}" ]; then
+        LIDAR_ARGS+=(-e "LIDAR_FRAME_ID=$LIDAR_FRAME_ID")
+    fi
     if [ -n "$config_abs" ]; then
         LIDAR_ARGS+=(
             -e "LIDAR_CONFIG=/data/lidar-config.yaml"

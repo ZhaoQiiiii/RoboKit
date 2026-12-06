@@ -196,7 +196,11 @@ DOCKER_ARGS+=(-v "$PLY_ABS:/data/scene.ply:ro")
 if [ -n "$PARAMS_ABS" ]; then
     GSPLAT_CONFIG_ABS="$PARAMS_ABS"
 else
-    GSPLAT_CONFIG_ABS="$ROBOKIT_REPO_ROOT/configs/gsplat.yaml"
+    python3 "$ROBOKIT_REPO_ROOT/scripts/lib/render_default_configs.py" \
+        "$ROBOKIT_REPO_ROOT/configs/base.yaml" \
+        "$ROBOKIT_REPO_ROOT/logs/configs" --tool gsplat >/dev/null \
+        || { echo "错误: 无法从 configs/base.yaml 生成 gsplat 配置" >&2; exit 1; }
+    GSPLAT_CONFIG_ABS="$ROBOKIT_REPO_ROOT/logs/configs/gsplat.yaml"
 fi
 [ -f "$GSPLAT_CONFIG_ABS" ] || {
     echo "错误: Gsplat 配置不存在: $GSPLAT_CONFIG_ABS" >&2
