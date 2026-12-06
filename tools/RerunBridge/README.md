@@ -150,7 +150,7 @@ bash scripts/run.sh --rerun-config /path/to/bridge.yaml
 ```
 
 `scripts/runtime/run_rerun_bridge.sh` 支持 `--name`、`--log-dir`、`-d`；`run.sh` 还可以
-同时启动 GsplatRender / LidarRender / 3D Toolbox。
+同时启动 GsplatRender / SensorSim / 3D Toolbox。
 
 ### 直接 docker run
 

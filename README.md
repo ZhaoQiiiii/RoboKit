@@ -1,7 +1,7 @@
 # RoboKit
 
 RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 Web 编辑器；
-`tools/GsplatRender`、`tools/LidarRender` 与 `tools/SensorSim` 是传感器渲染工具，
+`tools/GsplatRender` 与 `tools/SensorSim` 是传感器渲染工具，
 共用 `robokit:latest` 镜像，由 `scripts/run.sh` 分发到
 `scripts/runtime/` 下的独立启动脚本。
 
@@ -13,8 +13,7 @@ RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 W
 |---|---|
 | `tools/3D-Toolbox/` | 三维 Web 编辑器（React + Vite + 内置后端 API） |
 | `tools/GsplatRender/` | 3DGS 相机仿真：PLY → RGB/深度图（TCP + ROS bridge） |
-| `tools/LidarRender/` | 激光雷达仿真：PCD/点云 PLY → 扫描点云（TCP + ROS bridge） |
-| `tools/SensorSim/` | SensorSim：LiDAR、针孔深度相机或两者；version 2 TCP + ROS bridge |
+| `tools/SensorSim/` | SensorSim：LiDAR、针孔深度相机或两者；auto/cuda/cpu 后端，无显示运行；version 2 TCP + ROS bridge |
 | `tools/RerunBridge/` | 可选：把 Gsplat/Lidar 的 ROS 图像与点云转发到 Rerun |
 | `configs/` | 唯一用户配置目录：`robokit.example.yaml` + 每个工具一份 YAML |
 | `scripts/build.sh` | 构建统一镜像 `robokit:latest` |
@@ -166,7 +165,9 @@ tools/3D-Toolbox/scenes/<scene>/
 - 渲染参数在 `configs/gsplat.yaml`（分辨率、频率、内参）；
 - 单独运行：`bash tools/GsplatRender/scripts/run.sh /path/scene.ply`。
 
-### LidarRender
+### Legacy LiDAR（SensorSim lidar 模式）
+
+旧的 LidarRender 兼容入口已删除；需要旧 LiDAR 行为时使用 SensorSim 的 lidar 模式。
 
 - 输入：PCD 或点云 PLY（`x y z` 必需，`intensity` 可选）；PLY 在容器启动时由
   `runtime/ply_to_pcd.py` 转成 binary PCD；
@@ -175,7 +176,7 @@ tools/3D-Toolbox/scenes/<scene>/
   （整图，首个订阅者出现时发布一次），订阅 odom；
 - 默认参数：来自 `configs/sensorsim.yaml` 的 `lidar.marsim`，`lidar_type=3`（MID_360）、
   `sensing_rate=10`、`sensing_horizon=10`；
-- 单独运行：`bash tools/LidarRender/scripts/run.sh /path/scene.pcd`；
+- 单独运行：`bash tools/SensorSim/scripts/run.sh /path/scene.pcd`；
 - 3DGS PLY 也能转换，但只取高斯中心点、`intensity=0`，不是真正的表面地图；优先使用
   专用 PCD 或点云 PLY。
 
@@ -197,7 +198,6 @@ tools/3D-Toolbox/scenes/<scene>/
   以及原 SUPER 点云话题；发布 `body_frame -> depth_optical` 静态 TF；
 - 单独运行：`bash tools/SensorSim/scripts/run.sh --sensor-config
   configs/sensorsim.yaml /path/scene.pcd`；
-- 旧 `tools/LidarRender/scripts/run.sh` 继续转发到 SensorSim 的旧 LiDAR 行为。
 
 SensorSim 与 legacy LiDAR 同时启用时，传感器配置必须是 `mode: depth`，且两者使用同一张
 PCD；`read_config.py` 会在检测到重复的 `/super/sim/cloud_registered` 发布时拒绝启动。
@@ -210,7 +210,7 @@ PCD；`read_config.py` 会在检测到重复的 `/super/sim/cloud_registered` �
 | 容器内入口 | 作用 |
 |---|---|
 | `gsplat <ply>` | 启动 GsplatRender（TCP renderer + ROS bridge） |
-| `lidar <pcd>` | 启动 LidarRender（C++ renderer + ROS bridge） |
+| `lidar <pcd>` | 启动 SensorSim legacy LiDAR（C++ renderer + ROS bridge） |
 | `both <ply> <pcd>` | 两个渲染器同时启动 |
 | `sensorsim <pcd> <sensor-config>` | 启动 SensorSim（LiDAR/深度/两者 + ROS bridge） |
 | `rerun` | 只启动 Rerun bridge；`ROBOKIT_RERUN=1` 可叠加到任一工具模式 |
@@ -285,7 +285,6 @@ tools/3D-Toolbox/
   bun.lock
 
 tools/GsplatRender/   # 相机渲染 + ROS bridge
-tools/LidarRender/    # 兼容入口（转发到 SensorSim）
 tools/SensorSim/      # LiDAR/深度仿真 + ROS bridge
 scripts/              # build.sh / run.sh（调度）
 scripts/runtime/      # run_gsplat.sh / run_lidar.sh / run_sensorsim.sh / run_rerun_bridge.sh / run_3d_toolbox.sh
@@ -301,7 +300,7 @@ cd tools/3D-Toolbox
 bunx tsc -p frontend --noEmit
 bun test
 
-# LidarRender（容器内，需要 numpy / rospy）
+# legacy LiDAR（容器内，需要 numpy / rospy）
 cd tools/SensorSim
 PYTHONPATH=runtime /usr/bin/python3 -m unittest discover -s tests -p 'test_tcp_protocol.py'
 PYTHONPATH=runtime /usr/bin/python3 -m unittest discover -s tests -p 'test_ply_to_pcd.py'
