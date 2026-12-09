@@ -14,6 +14,7 @@ from tcp_protocol import receive_message, send_message
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = Path(os.environ.get("LIDAR_RENDER_BINARY",
                              str(ROOT / "build" / "lidar_render_tcp")))
+BACKEND = os.environ.get("LIDAR_RENDER_BACKEND", "cpu")
 CONFIG = ROOT / "tests" / "data" / "marsim_params.yaml"
 PCD = ROOT / "tests" / "data" / "small_map.pcd"
 POSE_PORT = 19182
@@ -48,7 +49,7 @@ class RendererTcpTest(unittest.TestCase):
                 "--host", "127.0.0.1",
                 "--pose_port", str(POSE_PORT),
                 "--cloud_port", str(CLOUD_PORT),
-                "--backend", "cpu",
+                "--backend", BACKEND,
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
