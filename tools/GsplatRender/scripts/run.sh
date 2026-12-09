@@ -18,7 +18,7 @@
 # 改完重跑本脚本或 docker restart gsplat-render 即生效，不需要重建镜像。
 #
 # 环境变量:
-#   IMAGE          镜像名，默认 robokit:latest
+#   IMAGE          镜像名，默认 robokit:agent
 #   ROS_MASTER_URI 设置时透传给容器；否则用容器默认 http://localhost:11311
 #
 # 示例:
@@ -33,7 +33,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROBOKIT_REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
 # shellcheck source=../../scripts/lib/port_alloc.sh
 source "$ROBOKIT_REPO_ROOT/scripts/lib/port_alloc.sh"
-IMAGE="${IMAGE:-robokit:latest}"
+IMAGE="${IMAGE:-robokit:agent}"
 NAME="${NAME:-gsplat-render}"
 HOST="127.0.0.1"
 POSE_PORT="19080"

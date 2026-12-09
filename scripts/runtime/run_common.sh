@@ -5,7 +5,7 @@
 # rerun_bridge.sh / 3d_toolbox.sh.
 
 ROBOKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="${IMAGE:-robokit:latest}"
+IMAGE="${IMAGE:-robokit:agent}"
 # shellcheck source=../lib/port_alloc.sh
 source "$ROBOKIT_ROOT/scripts/lib/port_alloc.sh"
 

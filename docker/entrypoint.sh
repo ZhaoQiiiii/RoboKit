@@ -1,5 +1,5 @@
 #!/bin/bash
-# robokit:latest 统一入口：gsplat、lidar、both 或 rerun。
+# robokit:agent 统一入口：gsplat、lidar、both 或 rerun。
 # Rerun 用 ROBOKIT_RERUN=1 叠加到任一工具模式。
 #
 # 各工具原先分散在 tools/*/docker/entrypoint.sh 的进程编排都合并到这里；

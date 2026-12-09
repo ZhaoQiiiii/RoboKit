@@ -1,5 +1,5 @@
 #!/bin/bash
-# LidarRender 端到端冒烟：复用 zero-agent-sim 内的 roscore，启动 robokit:latest 的 lidar 模式。
+# LidarRender 端到端冒烟：复用 zero-agent-sim 内的 roscore，启动 robokit:agent 的 lidar 模式。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -160,14 +160,14 @@ docker run --rm --net=host \
   -e ROBOKIT_RERUN_CONFIG=example \
   -v /path/to/config-dir:/opt/rerun-bridge/config:ro \
   --entrypoint /opt/robokit/docker/entrypoint.sh \
-  robokit:latest rerun
+  robokit:agent rerun
 # 或者只挂单个文件（挂载成 _user.yaml 并选择它）
 docker run --rm --net=host \
   -e ROBOKIT_RERUN=1 \
   -e ROBOKIT_RERUN_CONFIG=_user.yaml \
   -v /path/to/bridge.yaml:/opt/rerun-bridge/config/_user.yaml:ro \
   --entrypoint /opt/robokit/docker/entrypoint.sh \
-  robokit:latest rerun
+  robokit:agent rerun
 ```
 
 目录挂载只让 `/opt/rerun-bridge/config/<name>.yaml` 可解析；必须用
@@ -198,5 +198,5 @@ docker run --rm \
   -v "$PWD/runtime/RoboKit/tools/RerunBridge:/opt/rerun-bridge:ro" \
   -e PYTHONPATH=/opt/rerun-bridge/runtime \
   --entrypoint /opt/rerun-venv/bin/python \
-  robokit:latest -m unittest discover -s /opt/rerun-bridge/tests -p 'test_sink_frames.py' -v
+  robokit:agent -m unittest discover -s /opt/rerun-bridge/tests -p 'test_sink_frames.py' -v
 ```

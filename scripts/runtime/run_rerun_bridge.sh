@@ -17,7 +17,7 @@
 #   --log-dir DIR  宿主日志目录；设置后写 rerun_bridge.log
 #   -d, --detach   后台运行；默认前台运行且退出后删除容器
 #
-# Env: IMAGE（默认 robokit:latest）、ROS_MASTER_URI、ROBOKIT_RERUN_*
+# Env: IMAGE（默认 robokit:agent）、ROS_MASTER_URI、ROBOKIT_RERUN_*
 
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/run_common.sh"

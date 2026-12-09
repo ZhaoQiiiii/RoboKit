@@ -2,7 +2,7 @@
 
 RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 Web 编辑器；
 `tools/GsplatRender` 和 `tools/LidarRender` 是两个传感器渲染工具，共用
-`robokit:latest` 镜像，由 `scripts/run.sh` 分发到 `scripts/runtime/` 下的独立启动脚本。
+`robokit:agent` 镜像，由 `scripts/run.sh` 分发到 `scripts/runtime/` 下的独立启动脚本。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
@@ -14,7 +14,7 @@ RoboKit 是本地机器人仿真工具集：`tools/3D-Toolbox` 是三维场景 W
 | `tools/GsplatRender/` | 3DGS 相机仿真：PLY → RGB/深度图（TCP + ROS bridge） |
 | `tools/LidarRender/` | 激光雷达仿真：PCD/点云 PLY → 扫描点云（TCP + ROS bridge） |
 | `tools/RerunBridge/` | 可选：把 Gsplat/Lidar 的 ROS 图像与点云转发到 Rerun |
-| `scripts/build.sh` | 构建统一镜像 `robokit:latest` |
+| `scripts/build.sh` | 构建统一镜像 `robokit:agent` |
 | `scripts/run.sh` | 调度总脚本：解析参数并调用 `scripts/runtime/*.sh` |
 | `scripts/runtime/` | 各工具的独立启动脚本：`run_gsplat.sh` / `run_lidar.sh` / `run_rerun_bridge.sh` / `run_3d_toolbox.sh` |
 | `docker/` | Dockerfile 与 dispatcher entrypoint |
@@ -193,7 +193,7 @@ tools/3D-Toolbox/scenes/<scene>/
 
 ## 镜像构建
 
-`bash scripts/build.sh` 等价于 `docker build -f docker/Dockerfile -t robokit:latest .`，
+`bash scripts/build.sh` 等价于 `docker build -f docker/Dockerfile -t robokit:agent .`，
 并处理构建代理与 Ubuntu/ROS 镜像源。Dockerfile 分四个阶段：
 
 | 阶段 | 基础镜像 | 作用 |

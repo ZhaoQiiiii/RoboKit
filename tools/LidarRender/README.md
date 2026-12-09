@@ -41,7 +41,7 @@ ROS odom ──► lidar_ros_bridge.py ──TCP pose──► lidar_render_tcp 
 
 ## 构建与运行
 
-镜像由 `runtime/RoboKit/docker/Dockerfile` 统一构建为 `robokit:latest`（同时包含
+镜像由 `runtime/RoboKit/docker/Dockerfile` 统一构建为 `robokit:agent`（同时包含
 GsplatRender）：
 
 ```bash

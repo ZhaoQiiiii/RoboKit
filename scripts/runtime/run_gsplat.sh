@@ -14,7 +14,7 @@
 #   -d, --detach      后台运行；默认前台运行且退出后删除容器
 #   -- ARGS...        其余参数原样传给 gsplat_render_tcp.py
 #
-# Env: IMAGE（默认 robokit:latest）、DISPLAY、ROS_MASTER_URI
+# Env: IMAGE（默认 robokit:agent）、DISPLAY、ROS_MASTER_URI
 
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/run_common.sh"

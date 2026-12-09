@@ -1,5 +1,5 @@
 #!/bin/bash
-# 构建 RoboKit 统一工具镜像 robokit:latest
+# 构建 RoboKit 统一工具镜像 robokit:agent
 #
 # 用法:
 #   bash scripts/build.sh [--no-proxy] [--pull]
@@ -12,7 +12,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE="robokit:latest"
+IMAGE="robokit:agent"
 USE_PROXY=1
 PULL=0
 

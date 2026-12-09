@@ -1,6 +1,6 @@
 #!/bin/bash
 # RoboKit launcher: reads one YAML config, asks each runtime launcher for its
-# docker arguments, and starts ONE robokit:latest container. The 3D Toolbox
+# docker arguments, and starts ONE robokit:agent container. The 3D Toolbox
 # stays on the host and is started separately.
 #
 # Usage:
@@ -10,13 +10,13 @@
 # tools 缺省为 [gsplat, lidar, rerun]；容器名取自 name（默认 robokit）。
 #
 # 环境变量:
-#   IMAGE          镜像名，默认 robokit:latest
+#   IMAGE          镜像名，默认 robokit:agent
 #   ROS_MASTER_URI 设置时透传给容器
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE="${IMAGE:-robokit:latest}"
+IMAGE="${IMAGE:-robokit:agent}"
 TOOLBOX_PID=""
 
 source "$ROOT/scripts/runtime/run_common.sh"
