@@ -33,8 +33,8 @@ bash scripts/build.sh                               # 从 base.yaml 生成镜像
 bash scripts/run.sh --config configs/base.yaml
 ```
 
-- 命令行入口是 `--config FILE`，可选 `--overlay FILE`（可重复）和
-  `--resolved-out DIR`；工具和路径全部写在 YAML 里；
+- 命令行入口是 `--config FILE`（省略时使用 `configs/base.yaml`），可选
+  `--overlay FILE`（可重复）和 `--resolved-out DIR`；工具和路径全部写在 YAML 里；
 - `--config` 可以是完整配置，也可以是只写差异的 `extends: base.yaml` 覆盖文件；
 - `tools` 缺省为 `[gsplat, lidar]`；只想要部分工具时显式列出；
 - `gsplat.ply`：3DGS 场景；`lidar.pcd`：`.pcd` 或点云 `.ply`（启动时转成 binary PCD）；

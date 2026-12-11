@@ -1,11 +1,9 @@
 # RoboKit 统一基础配置：run 配置 + 各工具参数都在这份文件里。
 #
 # 用法:
+#   bash scripts/run.sh                                 # 省略 --config 时使用本文件
 #   bash scripts/run.sh --config configs/base.yaml
 #   bash scripts/run.sh --config configs/example.yaml   # 本文件的覆盖示例
-#
-# 相对路径按本文件所在目录解析；overlay 里的相对路径按 overlay 所在目录解析。
-# 工具参数放在各 section 的 params 下；container/工具运行时字段与 params 平级。
 
 profile: robokit
 

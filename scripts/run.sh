@@ -4,8 +4,9 @@
 # stays on the host and is started separately.
 #
 # Usage:
-#   bash scripts/run.sh --config FILE [--overlay FILE]... [--resolved-out DIR]
+#   bash scripts/run.sh [--config FILE] [--overlay FILE]... [--resolved-out DIR]
 #
+# 省略 --config 时使用 configs/base.yaml（模板，场景路径需由覆盖层提供）。
 # 配置字段见 configs/base.yaml。相对路径按配置文件所在目录解析。
 # tools 缺省为 [gsplat, lidar]；容器名取自 name（默认 robokit）。
 #
@@ -26,9 +27,9 @@ source "$ROOT/scripts/runtime/run_sensorsim.sh"
 
 usage() {
     cat >&2 <<'EOF'
-用法: bash scripts/run.sh --config FILE [--overlay FILE]... [--resolved-out DIR]
+用法: bash scripts/run.sh [--config FILE] [--overlay FILE]... [--resolved-out DIR]
 
-  --config FILE      完整配置，或 extends: base.yaml 的覆盖文件
+  --config FILE      完整配置，或 extends: base.yaml 的覆盖文件；缺省 configs/base.yaml
   --overlay FILE     额外叠加配置，可重复；按出现顺序合并
   --resolved-out DIR 写入合并后的 run_config.resolved.json 与 sources.json
 
@@ -84,7 +85,9 @@ main() {
         esac
     done
 
-    [ -n "$config_file" ] || { usage; exit 2; }
+    if [ -z "$config_file" ]; then
+        config_file="$ROOT/configs/base.yaml"
+    fi
     [ -f "$config_file" ] || { echo "错误: 配置文件不存在: $config_file" >&2; exit 2; }
 
     local config_out
