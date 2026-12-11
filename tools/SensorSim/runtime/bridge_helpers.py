@@ -33,9 +33,10 @@ def cloud_payload_to_array(header: Dict[str, Any], payload: bytes) -> np.ndarray
     return values.reshape(point_count, 4).copy()
 
 
-def load_global_cloud_or_none(path: str) -> Optional[np.ndarray]:
+def load_global_cloud_or_none(path: str,
+                              allow_gaussian: bool = False) -> Optional[np.ndarray]:
     """Load the global PCD/PLY scene, returning None when unavailable."""
     try:
-        return load_scene_xyz_i(path)
+        return load_scene_xyz_i(path, allow_gaussian=allow_gaussian)
     except (ValueError, OSError):
         return None

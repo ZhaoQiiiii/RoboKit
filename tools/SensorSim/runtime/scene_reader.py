@@ -25,9 +25,9 @@ def detect_scene_format(path):
     raise ValueError("不支持的场景格式（需要 .pcd 或 .ply）: %s" % path)
 
 
-def load_scene_xyz_i(path):
-    """Load a PCD or point-cloud PLY scene as (N, 4) float32 points."""
+def load_scene_xyz_i(path, allow_gaussian=False):
+    """Load a PCD or PLY scene as (N, 4) float32 points."""
     scene_format = detect_scene_format(path)
     if scene_format == "ply":
-        return load_ply_xyz_i(path)
+        return load_ply_xyz_i(path, allow_gaussian=allow_gaussian)
     return load_pcd_xyz_i(path)

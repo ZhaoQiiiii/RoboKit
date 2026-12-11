@@ -17,6 +17,7 @@ struct LidarRenderServerOptions {
     uint16_t pose_port = 19082;
     uint16_t cloud_port = 19083;
     std::string frame_id = "world";
+    bool allow_gaussian = false;
 };
 
 // Legacy version-1 LiDAR server.  Production uses the default constructors;

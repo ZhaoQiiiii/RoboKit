@@ -10,9 +10,9 @@
 
 namespace sensorsim {
 
-ScenePoints load_render_scene(const std::string &path) {
+ScenePoints load_render_scene(const std::string &path, bool allow_gaussian) {
     pcl::PointCloud<pcl::PointXYZI> cloud;
-    CloudLoader::load(path, cloud);
+    CloudLoader::load(path, cloud, allow_gaussian);
 
     ScenePoints points;
     points.reserve(cloud.points.size());

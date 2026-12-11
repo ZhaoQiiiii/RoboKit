@@ -45,7 +45,8 @@ ROS odom ──► sensor_ros_bridge.py ──TCP pose v2──► sensor_sim_tc
   生成）[--host 127.0.0.1] [--pose_port 19100] [--cloud_port 19101]
   [--depth_port 19102]`，`mode` 从该配置读取
   （`lidar` / `depth` / `both`）。
-- PLY 只接受点云 PLY（`x/y/z`，可选 `intensity`）；3DGS 高斯 PLY 会被明确拒绝。
+- PLY 只接受点云 PLY（`x/y/z`，可选 `intensity`）；3DGS 高斯 PLY 默认会被拒绝，
+  legacy `lidar_render_tcp --allow-gaussian` 会按高斯中心位置直接读取。
 - 深度默认 `160x96`、`fx=fy=80`、`cx=79.5`、`cy=47.5`、`near=0.1`、`far=20`，
   输出 `float32[height,width]` 米制光轴 Z；无命中/超量程/盲区为 NaN。
 - version 2 消息复用 `LDSM` 封包；pose/cloud/depth 的消息头显式携带

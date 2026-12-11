@@ -88,7 +88,7 @@ class PlyToPcdTest(unittest.TestCase):
         points = load_pcd_xyz_i(str(output))
         np.testing.assert_allclose(points, np.array([[1, 2, 3, 4]], dtype="<f4"))
 
-    def test_gaussian_ply_is_rejected(self):
+    def test_gaussian_ply_is_rejected_by_default(self):
         source = self.root / "gaussian.ply"
         output = self.root / "gaussian.pcd"
         write_ascii_ply(
@@ -99,6 +99,21 @@ class PlyToPcdTest(unittest.TestCase):
 
         with self.assertRaises(PlyFormatError):
             convert_ply_to_pcd(source, output)
+
+    def test_gaussian_ply_is_accepted_when_allowed(self):
+        source = self.root / "gaussian_allowed.ply"
+        output = self.root / "gaussian_allowed.pcd"
+        write_ascii_ply(
+            source,
+            [(1, 2, 3, 0.1, 0.9, 0.01, 1.0)],
+            fields=("x", "y", "z", "f_dc_0", "opacity", "scale_0", "rot_0"),
+        )
+
+        count = convert_ply_to_pcd(source, output, allow_gaussian=True)
+
+        self.assertEqual(count, 1)
+        points = load_pcd_xyz_i(str(output))
+        np.testing.assert_allclose(points, np.array([[1, 2, 3, 0]], dtype="<f4"))
 
     def test_missing_coordinate_raises(self):
         source = self.root / "missing_z.ply"

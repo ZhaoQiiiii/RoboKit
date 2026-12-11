@@ -48,7 +48,7 @@ struct LidarRenderServer::Impl {
 
     void initialize() {
         scene = std::make_shared<const ScenePoints>(
-            load_render_scene(options.pcd_file));
+            load_render_scene(options.pcd_file, options.allow_gaussian));
         backend_options.sensors = config;
         backend_options.lidar =
             load_lidar_render_config(config.lidar.config_path);

@@ -157,10 +157,10 @@ def load_vertex_columns(path):
     return names, columns
 
 
-def load_ply_xyz_i(path):
+def load_ply_xyz_i(path, allow_gaussian=False):
     """Load a point-cloud PLY as an (N, 4) float32 xyz/intensity array."""
     names, columns = load_vertex_columns(path)
-    _reject_gaussian_properties(names)
+    _reject_gaussian_properties(names, allow_gaussian=allow_gaussian)
     index = {name: position for position, name in enumerate(names)}
     points = np.empty((columns.shape[0], 4), dtype="<f4")
     points[:, 0] = columns[:, index["x"]]
@@ -173,10 +173,14 @@ def load_ply_xyz_i(path):
     return points
 
 
-def _reject_gaussian_properties(names):
+def _reject_gaussian_properties(names, allow_gaussian=False):
     for name in names:
         if name == "opacity" or name.startswith(
                 ("f_dc_", "f_rest_", "scale_", "rot_")):
+            if allow_gaussian:
+                print("警告: 3DGS 高斯 PLY 按顶点位置转换为点云",
+                      file=sys.stderr)
+                return
             raise PlyFormatError(
                 "Gaussian Splatting PLY is not a point-cloud PLY")
 
@@ -201,8 +205,8 @@ def write_binary_pcd(path, points):
         np.asarray(points, dtype="<f4").tofile(handle)
 
 
-def convert_ply_to_pcd(input_path, output_path):
-    points = load_ply_xyz_i(input_path)
+def convert_ply_to_pcd(input_path, output_path, allow_gaussian=False):
+    points = load_ply_xyz_i(input_path, allow_gaussian=allow_gaussian)
     write_binary_pcd(output_path, points)
     return points.shape[0]
 
@@ -213,9 +217,15 @@ def main(argv=None):
     )
     parser.add_argument("input", help="input PLY (ascii or binary)")
     parser.add_argument("output", help="output binary PCD")
+    parser.add_argument(
+        "--allow-gaussian",
+        action="store_true",
+        help="accept a 3DGS Gaussian PLY and use its vertex positions",
+    )
     args = parser.parse_args(argv)
     try:
-        count = convert_ply_to_pcd(args.input, args.output)
+        count = convert_ply_to_pcd(
+            args.input, args.output, allow_gaussian=args.allow_gaussian)
     except (PlyFormatError, OSError) as error:
         print("错误: %s" % error, file=sys.stderr)
         return 2
