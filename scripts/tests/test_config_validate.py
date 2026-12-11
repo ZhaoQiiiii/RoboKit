@@ -191,7 +191,7 @@ class ValidateTests(unittest.TestCase):
 
     def test_embedded_secret_rejected(self):
         config = minimal_config()
-        config["rerun"] = {"api_key": "x"}
+        config["gsplat"] = {"params": {"api_key": "x"}}
         with self.assertRaises(ConfigError):
             validate_run_config(config)
 

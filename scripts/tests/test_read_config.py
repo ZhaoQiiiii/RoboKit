@@ -256,19 +256,6 @@ sensorsim:
         self.assertTrue(
             values["CFG_LIDAR_CONFIG"].endswith("sensorsim.resolved.yaml"))
 
-    def test_rerun_profile_with_overlays_rejected(self):
-        overlay = self.write("rerun-overlay.yaml", "rerun: {url: x}\n")
-        base = self.write("rerun-base.yaml", """
-profile: robokit
-tools: [rerun]
-rerun:
-  config: example
-  overlays: [%s]
-""" % overlay)
-        result = self.run_cli(base)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("rerun_overlays_require_host_file", result.stderr)
-
     def test_overlay_relative_paths_resolve_from_overlay_dir(self):
         base_dir = self.dir / "base"
         site_dir = self.dir / "site"

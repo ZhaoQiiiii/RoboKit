@@ -28,8 +28,8 @@ try:
 except ImportError:  # pragma: no cover - environment check
     sys.exit("错误: 缺少 PyYAML；请安装 python3-yaml 或 pip install pyyaml")
 
-ALLOWED_TOOLS = ("gsplat", "lidar", "rerun", "sensorsim")
-DEFAULT_TOOLS = ["gsplat", "lidar", "rerun"]
+ALLOWED_TOOLS = ("gsplat", "lidar", "sensorsim")
+DEFAULT_TOOLS = ["gsplat", "lidar"]
 
 
 def fail(message):
@@ -100,18 +100,6 @@ def resolve_path(value, base):
     if not value:
         return ""
     return value if os.path.isabs(value) else os.path.normpath(os.path.join(base, value))
-
-
-def resolve_rerun_config(value, base):
-    """Existing files become host paths; bare names stay image profiles."""
-    if not value:
-        return ""
-    resolved = resolve_path(value, base)
-    if os.path.isfile(resolved):
-        return resolved
-    if os.path.isabs(value) or "/" in value or value.startswith("."):
-        return resolved
-    return value
 
 
 def load_sensor_mode(path):
@@ -258,25 +246,6 @@ def tool_config_path(section_data, name, base, resolved_dir):
     return resolve_tool_config(base_path, overlays, out_dir, name)
 
 
-def rerun_config_path(section_data, base, resolved_dir):
-    """Resolve rerun params/config; overlays need a host-side config file."""
-    materialized = materialize_params(section_data, "rerun", resolved_dir)
-    if materialized:
-        return materialized
-    value = text(section_data.get("config"), "rerun.config")
-    overlays = [resolve_path(path, base) for path in
-                items(section_data.get("overlays"), "rerun.overlays")]
-    if not overlays:
-        return resolve_rerun_config(value, base)
-    if not value:
-        fail("rerun.overlays 需要同时提供 rerun.config")
-    base_path = resolve_rerun_config(value, base)
-    if not os.path.isfile(base_path):
-        fail("rerun_overlays_require_host_file: %s" % value)
-    out_dir = resolved_dir or tempfile.mkdtemp(prefix="robokit-resolved-")
-    return resolve_tool_config(base_path, overlays, out_dir, "rerun")
-
-
 def run():
     config_path, overlays, resolved_out = parse_args(sys.argv[1:])
     path = os.path.abspath(config_path)
@@ -303,7 +272,6 @@ def run():
     container = section(data, "container")
     gsplat = section(data, "gsplat")
     lidar = section(data, "lidar")
-    rerun = section(data, "rerun")
     sensorsim = section(data, "sensorsim")
 
     if "lidar" in tools and items(lidar.get("extra_args"),
@@ -431,54 +399,6 @@ def run():
                   "sensorsim.depth_port", port_value)
     emit_list("CFG_SENSORSIM_EXTRA_ARGS",
               items(sensorsim.get("extra_args"), "sensorsim.extra_args"))
-
-    # Rerun overrides are emitted as exported ROBOKIT_RERUN_* variables so the
-    # runtime builder can turn them into -e flags. Unset first to keep host
-    # environment variables from leaking into the container.
-    rerun_vars = (
-        "CONFIG", "URL", "SERVE", "PORT", "APP", "RECORDING_ID", "ENTITY_PREFIX",
-        "ROBOT_BODY", "IMAGE_TOPIC", "DEPTH_TOPIC", "CAMERA_INFO_TOPIC",
-        "CAMERA_INFO_HZ", "IMAGE_HZ", "DEPTH_HZ", "PATH_HZ", "CLOUD_HZ",
-        "ODOM_TOPIC", "ODOM_HZ", "MARKER_HZ", "MAX_POINTS",
-        "CLOUD_TOPICS", "PATH_TOPICS", "MARKER_TOPICS", "MARKER_ARRAY_TOPICS",
-    )
-    for name in rerun_vars:
-        print("unset ROBOKIT_RERUN_%s" % name)
-
-    def export(name, value):
-        if value:
-            print("export %s=%s" % (name, shlex.quote(value)))
-
-    export("ROBOKIT_RERUN_CONFIG",
-           rerun_config_path(rerun, base, resolved_dir))
-    export("ROBOKIT_RERUN_URL", text(rerun.get("url"), "rerun.url"))
-    if flag(rerun.get("serve"), "rerun.serve"):
-        export("ROBOKIT_RERUN_SERVE", "1")
-    export("ROBOKIT_RERUN_PORT", number(rerun.get("port"), "rerun.port"))
-    export("ROBOKIT_RERUN_APP", text(rerun.get("app"), "rerun.app"))
-    export("ROBOKIT_RERUN_RECORDING_ID", text(rerun.get("recording_id"), "rerun.recording_id"))
-    export("ROBOKIT_RERUN_ENTITY_PREFIX", text(rerun.get("entity_prefix"), "rerun.entity_prefix"))
-    if flag(rerun.get("robot_body"), "rerun.robot_body"):
-        export("ROBOKIT_RERUN_ROBOT_BODY", "1")
-    export("ROBOKIT_RERUN_IMAGE_TOPIC", text(rerun.get("image_topic"), "rerun.image_topic"))
-    export("ROBOKIT_RERUN_DEPTH_TOPIC", text(rerun.get("depth_topic"), "rerun.depth_topic"))
-    export("ROBOKIT_RERUN_CAMERA_INFO_TOPIC", text(rerun.get("camera_info_topic"), "rerun.camera_info_topic"))
-    export("ROBOKIT_RERUN_CAMERA_INFO_HZ", number(rerun.get("camera_info_hz"), "rerun.camera_info_hz"))
-    export("ROBOKIT_RERUN_IMAGE_HZ", number(rerun.get("image_hz"), "rerun.image_hz"))
-    export("ROBOKIT_RERUN_DEPTH_HZ", number(rerun.get("depth_hz"), "rerun.depth_hz"))
-    export("ROBOKIT_RERUN_PATH_HZ", number(rerun.get("path_hz"), "rerun.path_hz"))
-    export("ROBOKIT_RERUN_CLOUD_HZ", number(rerun.get("cloud_hz"), "rerun.cloud_hz"))
-    export("ROBOKIT_RERUN_ODOM_TOPIC", text(rerun.get("odom_topic"), "rerun.odom_topic"))
-    export("ROBOKIT_RERUN_ODOM_HZ", number(rerun.get("odom_hz"), "rerun.odom_hz"))
-    export("ROBOKIT_RERUN_MARKER_HZ", number(rerun.get("marker_hz"), "rerun.marker_hz"))
-    export("ROBOKIT_RERUN_MAX_POINTS", number(rerun.get("max_points"), "rerun.max_points"))
-    for key, name in (("cloud_topics", "CLOUD_TOPICS"),
-                      ("path_topics", "PATH_TOPICS"),
-                      ("marker_topics", "MARKER_TOPICS"),
-                      ("marker_array_topics", "MARKER_ARRAY_TOPICS")):
-        values = items(rerun.get(key), "rerun.%s" % key)
-        if values:
-            export("ROBOKIT_RERUN_%s" % name, " ".join(values))
 
     if resolved_dir:
         try:

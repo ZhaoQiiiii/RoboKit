@@ -17,12 +17,11 @@ SECRET_KEY = re.compile(
     r"(^|[_-])(api[_-]?key|token|password|secret|credential)([_-]|$)",
     re.IGNORECASE,
 )
-DEFAULT_TOOLS = ("gsplat", "lidar", "rerun")
+DEFAULT_TOOLS = ("gsplat", "lidar")
 TOOL_PATH_FIELDS = {
     "gsplat": ("ply", "config"),
     "lidar": ("pcd", "config"),
     "sensorsim": ("pcd", "config"),
-    "rerun": ("config",),
 }
 REQUIRED_TOOL_FIELDS = {
     "gsplat": (("gsplat", "ply"),),
@@ -43,17 +42,6 @@ def resolve_layer_paths(config, base_dir):
             return os.path.normpath(os.path.join(base_dir, value))
         return value
 
-    def resolve_rerun(value):
-        # Bare names stay image profiles; paths resolve against this layer.
-        if not isinstance(value, str) or not value or os.path.isabs(value):
-            return value
-        candidate = os.path.normpath(os.path.join(base_dir, value))
-        if os.path.isfile(candidate):
-            return candidate
-        if "/" in value or value.startswith("."):
-            return candidate
-        return value
-
     for key in ("log_dir",):
         if key in resolved:
             resolved[key] = resolve(resolved[key])
@@ -68,10 +56,7 @@ def resolve_layer_paths(config, base_dir):
         for field in fields:
             if field not in section:
                 continue
-            if tool_name == "rerun" and field == "config":
-                section[field] = resolve_rerun(section[field])
-            else:
-                section[field] = resolve(section[field])
+            section[field] = resolve(section[field])
         overlays = section.get("overlays")
         if isinstance(overlays, list):
             section["overlays"] = [resolve(item) for item in overlays]

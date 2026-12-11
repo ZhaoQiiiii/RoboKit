@@ -99,7 +99,7 @@ class LaunchConfigTest(unittest.TestCase):
 
     def main_config(self, tools, sensorsim_mode="both", sensor_config=None,
                     lidar_pcd=None, lidar_config=None, gsplat_config=None,
-                    rerun_config=None, sensor_pcd=None):
+                    sensor_pcd=None):
         write_sensor_config(self.sensor_config, sensorsim_mode)
         config = {
             "profile": "robokit",
@@ -119,8 +119,6 @@ class LaunchConfigTest(unittest.TestCase):
             config["lidar"] = {"pcd": str(lidar_pcd or self.scene)}
             if lidar_config is not None:
                 config["lidar"]["config"] = lidar_config
-        if rerun_config is not None:
-            config["rerun"] = {"config": rerun_config}
         path = self.directory / "base.yaml"
         path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
         return path
@@ -255,22 +253,6 @@ class LaunchConfigTest(unittest.TestCase):
         self.assertIn(
             "-v %s:/opt/gsplat-render/config/params.yaml:ro" % render_config,
             text)
-
-    def test_rerun_file_next_to_run_config_becomes_host_path(self):
-        rerun_config = self.directory / "rerun.yaml"
-        rerun_config.write_text("version: 1\nstreams: []\n", encoding="utf-8")
-        config = self.main_config(["gsplat"], rerun_config="rerun.yaml")
-        result = self.run_read_config(config)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        values = parse_assignments(result.stdout)
-        self.assertEqual(values["ROBOKIT_RERUN_CONFIG"], str(rerun_config))
-
-    def test_rerun_builtin_name_stays_name(self):
-        config = self.main_config(["gsplat"], rerun_config="example")
-        result = self.run_read_config(config)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        values = parse_assignments(result.stdout)
-        self.assertEqual(values["ROBOKIT_RERUN_CONFIG"], "example")
 
     def test_sensorsim_depth_only(self):
         config = self.main_config(["sensorsim"], sensorsim_mode="depth")
@@ -454,7 +436,7 @@ class LaunchConfigTest(unittest.TestCase):
         self.assertIn("SENSOR_USE_XVFB=1", text)
 
     def test_config_layout_is_centralized(self):
-        for name in ("gsplat.yaml", "rerun.yaml", "sensorsim.yaml"):
+        for name in ("gsplat.yaml", "sensorsim.yaml"):
             self.assertFalse((ROBO / "configs" / name).exists(), name)
         base = yaml.safe_load(
             (ROBO / "configs" / "base.yaml").read_text(encoding="utf-8"))
@@ -469,16 +451,12 @@ class LaunchConfigTest(unittest.TestCase):
 
         self.assertFalse(
             (ROOT.parent / "GsplatRender" / "config" / "params.yaml").exists())
-        self.assertFalse(
-            (ROOT.parent / "RerunBridge" / "config" / "example.yaml").exists())
 
         result = self.run_read_config(ROBO / "configs" / "base.yaml")
         self.assertEqual(result.returncode, 0, result.stderr)
         values = parse_assignments(result.stdout)
         self.assertTrue(
             values["CFG_GS_CONFIG"].endswith("gsplat.resolved.yaml"))
-        self.assertTrue(
-            values["ROBOKIT_RERUN_CONFIG"].endswith("rerun.resolved.yaml"))
         self.assertTrue(
             values["CFG_SENSORSIM_CONFIG"].endswith("sensorsim.resolved.yaml"))
 

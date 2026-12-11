@@ -1,6 +1,5 @@
 #!/bin/bash
-# robokit:agent 统一入口：gsplat、lidar、both 或 rerun。
-# Rerun 用 ROBOKIT_RERUN=1 叠加到任一工具模式。
+# robokit:agent 统一入口：gsplat、lidar、both 或 sensorsim。
 #
 # 各工具原先分散在 tools/*/docker/entrypoint.sh 的进程编排都合并到这里；
 # 那三个文件保留为兼容转发（见各文件）。
@@ -12,7 +11,7 @@ ROBOKIT_TMP="$(mktemp -d)"
 PIDS=()
 
 usage() {
-    echo "用法: <gsplat <ply> [renderer 参数...]|lidar <pcd>|both <ply> <pcd>|sensorsim <scene> <sensor-config>|rerun>" >&2
+    echo "用法: <gsplat <ply> [renderer 参数...]|lidar <pcd>|both <ply> <pcd>|sensorsim <scene> <sensor-config>>" >&2
 }
 
 # 同一容器内的每个子进程各占一个进程组，退出时按组发信号。
@@ -132,19 +131,13 @@ start_lidar() {
         config=/opt/lidar-render/config/params.yaml
     fi
 
-    # PLY 点云先转成 binary PCD；renderer 和 bridge 都只读 PCD。
-    if [ "$(head -c 3 "$pcd" 2>/dev/null)" = "ply" ]; then
-        local converted="$ROBOKIT_TMP/lidar_render_scene.pcd"
-        echo "[legacy LiDAR] 转换 PLY -> PCD: $pcd"
-        /usr/bin/python3 -u /opt/lidar-render/runtime/ply_to_pcd.py "$pcd" "$converted"
-        pcd="$converted"
-    fi
-
+    # Renderer 与 bridge 直接读取 PCD 或 PLY；legacy 路径允许高斯 PLY。
     # Independent CPU/CUDA backends need no DISPLAY or Xvfb; LIDAR_USE_XVFB
     # remains accepted for compatibility and is ignored.
     start_tool lidar_render.log \
         /opt/lidar-render/bin/lidar_render_tcp \
         --pcd_file "$pcd" \
+        --allow-gaussian \
         --config_file "$config" \
         --host "$host" \
         --pose_port "$pose_port" \
@@ -164,128 +157,6 @@ start_lidar() {
         --global-cloud-topic "$global_topic" \
         --pcd-file "$pcd" \
         --frame-id "$frame_id"
-}
-
-# ----------------------------------------------------------------- RerunBridge
-
-RERUN_RUNTIME=/opt/rerun-bridge/runtime
-RERUN_SINK_PY=/opt/rerun-venv/bin/python
-RERUN_CONFIG_FILE=""
-
-resolve_rerun_config() {
-    local cfg="${ROBOKIT_RERUN_CONFIG:-}"
-    RERUN_CONFIG_FILE=""
-    [ -n "$cfg" ] || return 0
-    if [ ! -f "$cfg" ] && [ -f "/opt/rerun-bridge/config/$cfg" ]; then
-        cfg="/opt/rerun-bridge/config/$cfg"
-    fi
-    if [ ! -f "$cfg" ] && [ -f "/opt/rerun-bridge/config/$cfg.yaml" ]; then
-        cfg="/opt/rerun-bridge/config/$cfg.yaml"
-    fi
-    [ -f "$cfg" ] \
-        || { echo "错误: Rerun bridge 配置不存在: ${ROBOKIT_RERUN_CONFIG:-}" >&2; exit 2; }
-    RERUN_CONFIG_FILE="$cfg"
-}
-
-# 在启动任何工具之前完成配置语法校验。
-validate_rerun_config() {
-    resolve_rerun_config
-    [ -n "$RERUN_CONFIG_FILE" ] || return 0
-    /usr/bin/python3 -u "$RERUN_RUNTIME/bridge_config.py" "$RERUN_CONFIG_FILE" \
-        --out "$ROBOKIT_TMP/rerun-config.json" >/dev/null \
-        || { echo "错误: Rerun bridge 配置无效: $RERUN_CONFIG_FILE" >&2; exit 2; }
-}
-
-start_rerun() {
-    local config_json="$ROBOKIT_TMP/rerun-config.json"
-    local sink_args=() tee_args=()
-    local sink_log tee_log
-
-    if [ -n "$RERUN_CONFIG_FILE" ]; then
-        local stream_count
-        stream_count=$(/usr/bin/python3 -c \
-            'import json,sys; print(len(json.load(open(sys.argv[1]))["streams"]))' "$config_json")
-        echo "[rerun-bridge] config: $RERUN_CONFIG_FILE ($stream_count streams)"
-        tee_args=(--config "$config_json")
-        sink_args=(--config "$config_json")
-        sink_log="[rerun-bridge] sink: --config $config_json"
-        tee_log="[rerun-bridge] tee: config=$RERUN_CONFIG_FILE streams=$stream_count"
-    else
-        local url="${ROBOKIT_RERUN_URL:-rerun+http://127.0.0.1:9877/proxy}"
-        local app="${ROBOKIT_RERUN_APP:-ZeroAgent}"
-        local recording_id="${ROBOKIT_RERUN_RECORDING_ID:-}"
-        local entity_prefix="${ROBOKIT_RERUN_ENTITY_PREFIX:-/world/robokit}"
-        local robot_body="${ROBOKIT_RERUN_ROBOT_BODY:-0}"
-        local image_topic="${ROBOKIT_RERUN_IMAGE_TOPIC:-/gsplat_render/camera0/color/image/compressed}"
-        local depth_topic="${ROBOKIT_RERUN_DEPTH_TOPIC:-}"
-        local camera_info_topic="${ROBOKIT_RERUN_CAMERA_INFO_TOPIC:-}"
-        local camera_info_hz="${ROBOKIT_RERUN_CAMERA_INFO_HZ:-1}"
-        local cloud_topics="${ROBOKIT_RERUN_CLOUD_TOPICS:-${ROBOKIT_RERUN_CLOUD_TOPIC:-}}"
-        local path_topics="${ROBOKIT_RERUN_PATH_TOPICS:-}"
-        local cloud_hz="${ROBOKIT_RERUN_CLOUD_HZ:-5}"
-        local odom_topic="${ROBOKIT_RERUN_ODOM_TOPIC:-}"
-        local odom_hz="${ROBOKIT_RERUN_ODOM_HZ:-10}"
-        local marker_topics="${ROBOKIT_RERUN_MARKER_TOPICS:-}"
-        local marker_array_topics="${ROBOKIT_RERUN_MARKER_ARRAY_TOPICS:-}"
-        local marker_hz="${ROBOKIT_RERUN_MARKER_HZ:-5}"
-        local max_points="${ROBOKIT_RERUN_MAX_POINTS:-20000}"
-        local serve="${ROBOKIT_RERUN_SERVE:-0}"
-        local port="${ROBOKIT_RERUN_PORT:-9880}"
-
-        tee_args=(--sink 127.0.0.1:19084
-                  --image-topic "$image_topic"
-                  --depth-topic "$depth_topic"
-                  --cloud-hz "$cloud_hz"
-                  --max-points "$max_points")
-        local spec
-        for spec in $cloud_topics; do tee_args+=(--cloud-topic "$spec"); done
-        if [ -n "$camera_info_topic" ]; then
-            tee_args+=(--camera-info-topic "$camera_info_topic" --camera-info-hz "$camera_info_hz")
-        fi
-        for spec in $path_topics; do tee_args+=(--path-topic "$spec"); done
-        if [ -n "$odom_topic" ]; then
-            tee_args+=(--odom-topic "$odom_topic" --odom-hz "$odom_hz")
-        fi
-        for spec in $marker_topics; do tee_args+=(--marker-topic "$spec"); done
-        for spec in $marker_array_topics; do tee_args+=(--marker-array-topic "$spec"); done
-        if [ -n "$marker_topics$marker_array_topics" ]; then
-            tee_args+=(--marker-hz "$marker_hz")
-        fi
-
-        sink_args=(--listen 127.0.0.1:19084 --app "$app" --entity-prefix "$entity_prefix")
-        if [ "$robot_body" = "1" ]; then
-            sink_args+=(--robot-body)
-        fi
-        if [ -n "$recording_id" ]; then
-            sink_args+=(--recording-id "$recording_id")
-        fi
-        if [ "$serve" = "1" ]; then
-            sink_args+=(--serve --serve-port "$port")
-        else
-            sink_args+=(--url "$url")
-        fi
-
-        sink_log="[rerun-bridge] sink: ${sink_args[*]} entity-prefix=$entity_prefix robot-body=$robot_body"
-        tee_log="[rerun-bridge] tee: image=${image_topic:-<off>} depth=${depth_topic:-<off>} camera_info=${camera_info_topic:-<off>} clouds=${cloud_topics:-<off>} odom=${odom_topic:-<off>} markers=${marker_topics:-<off>} marker_arrays=${marker_array_topics:-<off>} paths=${path_topics:-<off>}"
-    fi
-
-    echo "$sink_log"
-    start_tool rerun_bridge.log \
-        "$RERUN_SINK_PY" -u "$RERUN_RUNTIME/rerun_sink.py" "${sink_args[@]}"
-    sleep 0.5
-
-    echo "$tee_log"
-    start_tool rerun_bridge.log bash -c '
-        while true; do
-            if ( set +u; source /opt/ros/noetic/setup.bash; set -u; \
-                 exec /usr/bin/python3 -u /opt/rerun-bridge/runtime/ros_tee.py "$@" ); then
-                s=0
-            else
-                s=$?
-            fi
-            echo "[rerun-bridge] tee exited (status=$s); restarting in 2s"
-            sleep 2
-        done' _ "${tee_args[@]}"
 }
 
 # ------------------------------------------------------------------ SensorSim
@@ -380,6 +251,7 @@ start_sensorsim() {
     start_tool sensorsim_render.log \
         /opt/sensor-sim/bin/sensor_sim_tcp \
         --pcd_file "$pcd" \
+        --allow-gaussian \
         --config_file "$config" \
         --host "$host" \
         --pose_port "$pose_port" \
@@ -463,31 +335,13 @@ case "$tool" in
             LEGACY_LIDAR=1
         fi
         ;;
-    rerun)
-        shift
-        [ "$#" -eq 0 ] || { usage; exit 2; }
-        ;;
     *)
         usage
         exit 2
         ;;
 esac
 
-start_rerun=0
-if [ "$tool" = "rerun" ] || [ "${ROBOKIT_RERUN:-0}" = "1" ]; then
-    start_rerun=1
-fi
-
 # 所有校验和端口预留都在启动进程之前完成。
-if [ "$start_rerun" -eq 1 ]; then
-    validate_rerun_config
-    export ROBOKIT_RERUN=1
-    # Rerun sink 的固定内部端口：先占住它，renderer 的自分配就会跳过 19084。
-    # shellcheck source=/dev/null
-    source /opt/robokit/scripts/lib/port_alloc.sh
-    robokit_reserve_ports 19084 \
-        || { echo "错误: Rerun sink 端口 19084 已被占用" >&2; exit 2; }
-fi
 if [ -n "$PLY_FILE" ]; then
     prepare_gsplat_ports
 fi
@@ -501,9 +355,6 @@ if [ "$SENSORSIM" -eq 1 ]; then
     prepare_sensorsim_ports "$SENSOR_MODE"
 fi
 
-if [ "$start_rerun" -eq 1 ]; then
-    start_rerun
-fi
 if [ -n "$PLY_FILE" ]; then
     start_gsplat "$PLY_FILE" "${GSPLAT_EXTRA[@]}"
 fi

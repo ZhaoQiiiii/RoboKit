@@ -115,42 +115,6 @@
         "use_xvfb": {"type": "boolean"},
         "extra_args": {"$ref": "#/$defs/extra_args"}
       }
-    },
-    "rerun": {
-      "type": "object",
-      "additionalProperties": false,
-      "not": {"required": ["params", "config"]},
-      "properties": {
-        "params": {"type": "object"},
-        "config": {"type": "string"},
-        "overlays": {"$ref": "#/$defs/overlays"},
-        "url": {"type": "string"},
-        "serve": {"type": "boolean"},
-        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
-        "app": {"type": "string"},
-        "recording_id": {"type": "string"},
-        "entity_prefix": {"type": "string"},
-        "robot_body": {"type": "boolean"},
-        "image_topic": {"type": "string"},
-        "depth_topic": {"type": "string"},
-        "camera_info_topic": {"type": "string"},
-        "camera_info_hz": {"type": "number", "minimum": 0},
-        "image_hz": {"type": "number", "minimum": 0},
-        "depth_hz": {"type": "number", "minimum": 0},
-        "path_hz": {"type": "number", "minimum": 0},
-        "cloud_hz": {"type": "number", "minimum": 0},
-        "odom_topic": {"type": "string"},
-        "odom_hz": {"type": "number", "minimum": 0},
-        "marker_hz": {"type": "number", "minimum": 0},
-        "max_points": {"type": "integer", "minimum": 0},
-        "cloud_topics": {"type": "array", "items": {"type": "string"}},
-        "path_topics": {"type": "array", "items": {"type": "string"}},
-        "marker_topics": {"type": "array", "items": {"type": "string"}},
-        "marker_array_topics": {
-          "type": "array",
-          "items": {"type": "string"}
-        }
-      }
     }
   },
   "allOf": [
@@ -194,7 +158,7 @@
     "tools": {
       "type": "array",
       "uniqueItems": true,
-      "items": {"enum": ["gsplat", "lidar", "sensorsim", "rerun"]}
+      "items": {"enum": ["gsplat", "lidar", "sensorsim"]}
     },
     "overlays": {
       "type": "array",

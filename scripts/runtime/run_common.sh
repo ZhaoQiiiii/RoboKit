@@ -2,7 +2,7 @@
 # Helpers shared by the RoboKit runtime launch scripts.
 #
 # Not a launcher itself: source it from gsplat.sh / lidar.sh /
-# rerun_bridge.sh / 3d_toolbox.sh.
+# 3d_toolbox.sh.
 
 ROBOKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE="${IMAGE:-robokit:agent}"

@@ -2,7 +2,7 @@
 """Write standalone tool YAMLs from a run config's embedded params blocks.
 
 Usage:
-    render_default_configs.py CONFIG OUT_DIR [--tool gsplat|sensorsim|rerun ...]
+    render_default_configs.py CONFIG OUT_DIR [--tool gsplat|sensorsim ...]
 
 Used by scripts/build.sh (image defaults) and the standalone tool launchers.
 """
@@ -16,7 +16,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from config_validate import load_run_config  # noqa: E402
 
-TOOLS = ("gsplat", "sensorsim", "rerun")
+TOOLS = ("gsplat", "sensorsim")
 
 
 def parse_args():

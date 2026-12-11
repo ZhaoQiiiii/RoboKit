@@ -9,7 +9,7 @@ ARG HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy
 ARG UBUNTU_MIRROR=mirrors.tuna.tsinghua.edu.cn
 ARG TORCH_CUDA_ARCH_LIST="7.0;7.5;8.0;8.6;8.9;9.0;10.0;12.0+PTX"
 ARG MAX_JOBS=8
-# 默认走国内镜像，pypi.org / download.pytorch.org 在部分网络下不可达。
+
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 ARG PYTORCH_INDEX_URL=https://mirror.sjtu.edu.cn/pytorch-wheels/cu128
 
@@ -80,17 +80,6 @@ assert int(numpy_version.split('.')[0]) < 2, numpy_version; \
 import gsplat, scipy, plyfile, yaml, numpy; \
 print('renderer deps ok:', torch_version, 'numpy', numpy_version)"
 
-# Rerun sink 独立 venv：rerun-sdk 0.32 要求 numpy>=2，而 gsplat venv 锁定 numpy 1.26.4。
-RUN uv venv --python 3.10 /opt/rerun-venv && \
-    uv pip install --python /opt/rerun-venv/bin/python --no-cache \
-      --index-url "$PIP_INDEX_URL" \
-      rerun-sdk==0.32.0 && \
-    /opt/rerun-venv/bin/python -c "\
-from importlib.metadata import version; \
-import numpy, rerun; \
-assert version('rerun-sdk') == '0.32.0', version('rerun-sdk'); \
-assert int(numpy.__version__.split('.')[0]) >= 2, numpy.__version__; \
-print('rerun deps ok', version('rerun-sdk'), 'numpy', numpy.__version__)"
 
 # =====================================================================
 # Stage 2: sensor builder —— CUDA 12.8.1 devel + CMake >= 3.24
@@ -101,6 +90,8 @@ ARG HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy
 ARG UBUNTU_MIRROR=mirrors.tuna.tsinghua.edu.cn
 ARG SENSOR_SIM_ENABLE_CUDA=ON
 ARG SENSOR_SIM_CUDA_ARCHITECTURES="75-real;80-real;86-real;89-real;90"
+# 默认走国内镜像，pypi.org 在部分网络下不可达。
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -115,7 +106,7 @@ RUN sed -i "s|archive.ubuntu.com|${UBUNTU_MIRROR}|g; s|security.ubuntu.com|${UBU
       libpcl-dev \
       libyaml-cpp-dev \
       libjsoncpp-dev && \
-    pip3 install --no-cache-dir "cmake==3.28.3" && \
+    pip3 install --no-cache-dir --index-url "$PIP_INDEX_URL" "cmake==3.28.3" && \
     cmake --version && \
     rm -rf /var/lib/apt/lists/*
 
@@ -208,7 +199,6 @@ FROM robokit-runtime-base AS robokit
 
 COPY --from=gsplat-builder /opt/uv-python /opt/uv-python
 COPY --from=gsplat-builder /opt/gsplat-venv /opt/gsplat-venv
-COPY --from=gsplat-builder /opt/rerun-venv /opt/rerun-venv
 
 WORKDIR /opt/gsplat-render
 COPY tools/GsplatRender/runtime/ ./runtime/
@@ -228,9 +218,6 @@ COPY docker/generated-configs/sensorsim.yaml /opt/robokit/config/sensorsim.yaml
 # 旧路径保留为兼容链接；entrypoint 与旧脚本仍可访问 /opt/lidar-render。
 RUN ln -sfn /opt/sensor-sim /opt/lidar-render
 
-COPY tools/RerunBridge /opt/rerun-bridge
-COPY docker/generated-configs/rerun.yaml /opt/rerun-bridge/config/example.yaml
-COPY docker/generated-configs/rerun.yaml /opt/rerun-bridge/config/rerun.yaml
 COPY docker/entrypoint.sh /opt/robokit/docker/entrypoint.sh
 # 渲染器直接调用时用它分配空闲端口。
 COPY scripts/lib/port_alloc.sh /opt/robokit/scripts/lib/port_alloc.sh

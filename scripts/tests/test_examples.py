@@ -23,7 +23,7 @@ class ExampleTests(unittest.TestCase):
         self.assertEqual(config["sensorsim"]["pose_port"], 19100)
         self.assertEqual(
             config["sensorsim"]["params"]["depth"]["far_m"], 30)
-        self.assertEqual(config["tools"], ["gsplat", "lidar", "rerun"])
+        self.assertEqual(config["tools"], ["gsplat", "lidar"])
 
 
 if __name__ == "__main__":

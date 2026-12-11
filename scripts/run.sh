@@ -7,7 +7,7 @@
 #   bash scripts/run.sh --config FILE [--overlay FILE]... [--resolved-out DIR]
 #
 # 配置字段见 configs/base.yaml。相对路径按配置文件所在目录解析。
-# tools 缺省为 [gsplat, lidar, rerun]；容器名取自 name（默认 robokit）。
+# tools 缺省为 [gsplat, lidar]；容器名取自 name（默认 robokit）。
 #
 # 环境变量:
 #   IMAGE          镜像名，默认 robokit:agent
@@ -23,7 +23,6 @@ source "$ROOT/scripts/runtime/run_common.sh"
 source "$ROOT/scripts/runtime/run_gsplat.sh"
 source "$ROOT/scripts/runtime/run_lidar.sh"
 source "$ROOT/scripts/runtime/run_sensorsim.sh"
-source "$ROOT/scripts/runtime/run_rerun_bridge.sh"
 
 usage() {
     cat >&2 <<'EOF'
@@ -37,7 +36,7 @@ usage() {
   name               容器名，默认 robokit
   detach             是否后台运行，默认 false
   toolbox            是否在宿主机同时启动 3D Toolbox，默认 false
-  tools              要启动的工具：[gsplat, lidar, rerun, sensorsim]，默认 [gsplat, lidar, rerun]
+  tools              要启动的工具：[gsplat, lidar, sensorsim]，默认 [gsplat, lidar]
   log_dir            宿主日志目录（可选）
   gsplat.ply         PLY 场景（启用 gsplat 时必填）
   gsplat.params      Gsplat 渲染参数（内嵌；也可用 gsplat.config 指向宿主文件）
@@ -48,7 +47,6 @@ usage() {
   sensorsim.pcd      PCD 或点云 PLY（启用 sensorsim 时必填）
   sensorsim.params   传感器参数（启用 sensorsim 时必填，或用 sensorsim.config）
   sensorsim.use_xvfb 没有 DISPLAY 时用 xvfb-run
-  rerun.*            配置名或路径，以及对应话题/频率覆盖值
 
 相对路径按配置文件所在目录解析。示例见 configs/base.yaml。
 EOF
@@ -101,12 +99,11 @@ main() {
     local toolbox="$CFG_TOOLBOX"
     LOG_DIR="$CFG_LOG_DIR"
 
-    local run_gs=0 run_lidar=0 run_rerun=0 run_sensorsim=0 tool
+    local run_gs=0 run_lidar=0 run_sensorsim=0 tool
     for tool in "${CFG_TOOLS[@]}"; do
         case "$tool" in
             gsplat) run_gs=1 ;;
             lidar) run_lidar=1 ;;
-            rerun) run_rerun=1 ;;
             sensorsim) run_sensorsim=1 ;;
         esac
     done
@@ -141,9 +138,9 @@ main() {
         toolbox_args+=(--log-dir "$LOG_DIR")
     fi
 
-    # 3D Toolbox 在宿主机运行；只有渲染器或 Rerun 需要容器。
+    # 3D Toolbox 在宿主机运行；只有渲染器需要容器。
     if [ "$run_gs" -eq 0 ] && [ "$run_lidar" -eq 0 ] && \
-       [ "$run_rerun" -eq 0 ] && [ "$run_sensorsim" -eq 0 ]; then
+       [ "$run_sensorsim" -eq 0 ]; then
         if [ "$detach" -eq 1 ]; then
             exec bash "$ROOT/scripts/runtime/run_3d_toolbox.sh" "${toolbox_args[@]}" -d
         fi
@@ -159,13 +156,9 @@ main() {
     }
 
     # 所有校验与端口预留都在启动进程之前完成。
-    RERUN_ARGS=()
     GS_ARGS=()
     LIDAR_ARGS=()
     SENSORSIM_ARGS=()
-    if [ "$run_rerun" -eq 1 ]; then
-        rerun_prepare_args "${ROBOKIT_RERUN_CONFIG:-}" || die "Rerun 配置或 19084 端口不可用"
-    fi
     if [ "$run_gs" -eq 1 ]; then
         gsplat_prepare_args "$(realpath "$ply_file")" "$odom_topic" 0 "$CFG_GS_CONFIG"
     fi
@@ -252,7 +245,7 @@ main() {
         fi
     fi
     local -a args=(--rm "${COMMON_ARGS[@]}" "${LOG_ARGS[@]}" "${gpu_flags[@]}")
-    args+=("${RERUN_ARGS[@]}" "${GS_ARGS[@]}" "${LIDAR_ARGS[@]}" \
+    args+=("${GS_ARGS[@]}" "${LIDAR_ARGS[@]}" \
            "${SENSORSIM_ARGS[@]}" --name "$NAME" "$IMAGE")
     if [ "$run_sensorsim" -eq 1 ]; then
         args+=(sensorsim /data/scene.pcd \
@@ -265,12 +258,12 @@ main() {
     elif [ "$run_lidar" -eq 1 ]; then
         args+=(lidar /data/scene.pcd)
     else
-        args+=(rerun)
+        die "没有可启动的容器工具"
     fi
 
     FALLBACK_DOCKER_ARGS=(--rm "${COMMON_ARGS[@]}" "${LOG_ARGS[@]}"
         --runtime=runc -e NVIDIA_VISIBLE_DEVICES=void
-        "${RERUN_ARGS[@]}" "${GS_ARGS[@]}" "${LIDAR_ARGS[@]}"
+        "${GS_ARGS[@]}" "${LIDAR_ARGS[@]}"
         "${SENSORSIM_ARGS[@]}" --name "$NAME" "$IMAGE")
     if [ "$detach" -eq 1 ]; then
         if [ "$allow_retry" -eq 1 ]; then
