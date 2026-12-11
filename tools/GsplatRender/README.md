@@ -6,7 +6,7 @@ RGB/depth 帧转成 ROS 1 话题；两者通过 TCP 解耦，也可以放在同�
 ## 目录结构
 
 ```
-config/params.yaml             # 渲染分辨率、发布频率、相机内参
+configs/base.yaml            # gsplat.params：渲染分辨率、发布频率、相机内参
 runtime/tcp_protocol.py        # TCP 消息封装与校验（无 ROS/GPU 依赖）
 runtime/gsplat_core.py         # 非 ROS 渲染核心
 runtime/gsplat_render_tcp.py   # TCP renderer 服务端
@@ -36,7 +36,7 @@ bash scripts/stop.sh
 ```
 
 `scripts/build.sh` 现在委托 `runtime/RoboKit/scripts/build.sh`；Dockerfile 已合并到
-`runtime/RoboKit/docker/Dockerfile`，统一构建镜像 `robokit:agent`（同时包含 LidarRender）。
+`runtime/RoboKit/docker/Dockerfile`，统一构建镜像 `robokit:agent`（同时包含 SensorSim）。
 `run.sh` / `stop.sh` 的容器名 `gsplat-render` 保持不变，镜像名默认改为 `robokit:agent`。
 主仓库 `scripts/run.sh` 使用 `runtime/RoboKit/scripts/run.sh` 把两个工具放在同一个
 `robokit` 容器里；本目录的脚本用于单独调试 GsplatRender。
@@ -74,7 +74,7 @@ python3 runtime/gsplat_ros_bridge.py
 | `GSPLAT_POSE_PORT` / `GSPLAT_FRAME_PORT` | 19080 / 19081 | 容器 entrypoint 的端口，分别传给 `--pose-port` / `--frame-port` |
 | `--host` | `127.0.0.1` | renderer 绑定地址，也是 bridge 连接地址 |
 | `--ply_file` | `3dgs.ply` | 3DGS 场景 PLY |
-| `--params_file` | `config/params.yaml` | 渲染参数与内参 |
+| `--params_file` | `config/params.yaml`（镜像内由 `base.yaml` 的 `gsplat.params` 生成） | 渲染参数与内参 |
 | `--enable_gimbal` | 关闭（容器内固定开启） | 只使用 yaw，忽略 roll/pitch |
 | `--odom-topic` | `/super/sim/lidar_slam/odom` | bridge 订阅的位姿话题 |
 

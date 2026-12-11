@@ -1,0 +1,19 @@
+# SensorSim depth config used by render_reference and the backend tests.
+mode: depth
+world_frame: world
+body_frame: base_link
+depth:
+  width: 160
+  height: 96
+  fx: 80.0
+  fy: 80.0
+  cx: 79.5
+  cy: 47.5
+  near_m: 0.1
+  far_m: 20.0
+  point_radius_m: 0.0
+  rate_hz: 30.0
+  frame_id: depth_optical
+  extrinsics:
+    translation_xyz: [0.0, 0.0, 0.0]
+    rotation_xyzw: [-0.5, 0.5, -0.5, 0.5]

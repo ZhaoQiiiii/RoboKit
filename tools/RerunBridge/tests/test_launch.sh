@@ -24,6 +24,13 @@ chmod +x "$TMP/docker"
 export PATH="$TMP:$PATH"
 export DOCKER_LOG="$TMP/docker.log"
 
+assert_absent() {
+    if grep -F -- "$1" "$DOCKER_LOG"; then
+        echo "unexpected docker argument: $1" >&2
+        exit 1
+    fi
+}
+
 CONFIG="$TMP/my bridge.yaml"
 printf 'version: 1\nstreams: []\n' >"$CONFIG"
 
@@ -32,13 +39,13 @@ bash "$ROOT/scripts/runtime/run_rerun_bridge.sh" --config "$CONFIG" --name test-
 grep -F -- "<-v>" "$DOCKER_LOG"
 grep -F -- "<$CONFIG:/opt/rerun-bridge/config/_user.yaml:ro>" "$DOCKER_LOG"
 grep -F -- "<ROBOKIT_RERUN_CONFIG=_user.yaml>" "$DOCKER_LOG"
-! grep -F -- "<$ROOT/tools/RerunBridge/config:/opt/rerun-bridge/config:ro>" "$DOCKER_LOG"
+assert_absent "<$ROOT/tools/RerunBridge/config:/opt/rerun-bridge/config:ro>"
 
 : >"$DOCKER_LOG"
 bash "$ROOT/scripts/runtime/run_rerun_bridge.sh" --config example --name test-rerun -d
-grep -F -- "<$ROOT/tools/RerunBridge/config:/opt/rerun-bridge/config:ro>" "$DOCKER_LOG"
+assert_absent "<$ROOT/tools/RerunBridge/config:/opt/rerun-bridge/config:ro>"
 grep -F -- "<ROBOKIT_RERUN_CONFIG=example>" "$DOCKER_LOG"
-! grep -F -- "_user.yaml:" "$DOCKER_LOG"
+assert_absent "_user.yaml:"
 
 if bash "$ROOT/scripts/runtime/run_rerun_bridge.sh" --config /no/such.yaml -d 2>/dev/null; then
     echo "missing config should fail" >&2
@@ -56,6 +63,7 @@ out=$(bash -c 'source "$1"; type main >/dev/null && echo sourced' _ \
 printf 'version: 1\nstreams: []\n' >"$CFG/my bridge.yaml"
 cat >"$CFG/default.yaml" <<EOF
 name: rb-default
+profile: robokit
 gsplat:
   ply: ./my scene.ply
 lidar:
@@ -77,7 +85,7 @@ grep -F -- "<$CFG/my scene.ply:/data/scene.ply:ro>" "$DOCKER_LOG"
 grep -F -- "<$CFG/my scene.pcd:/data/scene.pcd:ro>" "$DOCKER_LOG"
 grep -Fx -- "<--gpus>" "$DOCKER_LOG"
 grep -Fx -- "<--rm>" "$DOCKER_LOG"
-! grep -Fx -- "<-d>" "$DOCKER_LOG"
+assert_absent "<-d>"
 [ "$(grep -cx -- "<--name>" "$DOCKER_LOG")" -eq 1 ]
 [ "$(grep -cF -- ":/data/scene.ply:ro>" "$DOCKER_LOG")" -eq 1 ]
 [ "$(grep -cF -- ":/data/scene.pcd:ro>" "$DOCKER_LOG")" -eq 1 ]
@@ -86,6 +94,7 @@ grep -Fx -- "<--rm>" "$DOCKER_LOG"
 # --- no DISPLAY means the lidar container gets LIDAR_USE_XVFB=1 ---
 cat >"$CFG/lidar-only.yaml" <<EOF
 name: rb-lidar
+profile: robokit
 tools: [lidar]
 lidar:
   pcd: "./my scene.pcd"
@@ -93,11 +102,12 @@ EOF
 : >"$DOCKER_LOG"
 env -u DISPLAY bash "$ROOT/scripts/run.sh" --config "$CFG/lidar-only.yaml" >/dev/null
 grep -F -- "<LIDAR_USE_XVFB=1>" "$DOCKER_LOG"
-! grep -F -- "<DISPLAY=" "$DOCKER_LOG"
+assert_absent "<DISPLAY="
 
 # --- tools subset + detach + custom topic ---
 cat >"$CFG/single.yaml" <<EOF
 name: rb-single
+profile: robokit
 detach: true
 tools: [gsplat]
 gsplat:
@@ -111,11 +121,12 @@ grep -Fx -- "<-d>" "$DOCKER_LOG"
 grep -Fx -- "<rb-single>" "$DOCKER_LOG"
 grep -Fx -- "<gsplat>" "$DOCKER_LOG"
 grep -F -- "<GSPLAT_ODOM_TOPIC=/odom/custom>" "$DOCKER_LOG"
-! grep -F -- "<ROBOKIT_RERUN=1>" "$DOCKER_LOG"
-! grep -F -- "LIDAR_" "$DOCKER_LOG"
+assert_absent "<ROBOKIT_RERUN=1>"
+assert_absent "LIDAR_"
 
 cat >"$CFG/rerun-only.yaml" <<EOF
 name: rb-rerun
+profile: robokit
 tools: [rerun]
 rerun:
   config: ./my bridge.yaml
@@ -126,11 +137,12 @@ bash "$ROOT/scripts/run.sh" --config "$CFG/rerun-only.yaml" >/dev/null
 grep -Fx -- "<rerun>" "$DOCKER_LOG"
 grep -F -- "<$CFG/my bridge.yaml:/opt/rerun-bridge/config/_user.yaml:ro>" "$DOCKER_LOG"
 grep -F -- "<ROBOKIT_RERUN_CONFIG=_user.yaml>" "$DOCKER_LOG"
-! grep -Fx -- "<--gpus>" "$DOCKER_LOG"
+assert_absent "<--gpus>"
 
 # --- validation: missing required path / unknown tool ---
 cat >"$CFG/missing.yaml" <<EOF
 name: rb-bad
+profile: robokit
 tools: [gsplat, lidar]
 lidar:
   pcd: ./my scene.pcd
@@ -144,6 +156,7 @@ grep -qi "ply" "$TMP/err"
 [ ! -s "$DOCKER_LOG" ]
 
 cat >"$CFG/unknown.yaml" <<EOF
+profile: robokit
 tools: [gsplat, radar]
 gsplat:
   ply: ./my scene.ply
@@ -164,7 +177,7 @@ grep -F -- "<GSPLAT_POSE_PORT=19082>" "$DOCKER_LOG"
 grep -F -- "<GSPLAT_FRAME_PORT=19083>" "$DOCKER_LOG"
 grep -F -- "<LIDAR_POSE_PORT=19085>" "$DOCKER_LOG"
 grep -F -- "<LIDAR_CLOUD_PORT=19086>" "$DOCKER_LOG"
-! grep -F -- "<LIDAR_POSE_PORT=19084>" "$DOCKER_LOG"
+assert_absent "<LIDAR_POSE_PORT=19084>"
 kill "$p1" "$p2" 2>/dev/null || true
 wait "$p1" "$p2" 2>/dev/null || true
 
@@ -222,6 +235,7 @@ chmod +x "$TMP/bun"
 
 cat >"$CFG/toolbox.yaml" <<EOF
 name: rb-toolbox
+profile: robokit
 tools: [rerun]
 rerun:
   config: example
@@ -239,6 +253,7 @@ fi
 
 cat >"$CFG/toolbox-only.yaml" <<EOF
 name: rb-toolbox-only
+profile: robokit
 tools: []
 toolbox: true
 log_dir: $TMP/tlogs

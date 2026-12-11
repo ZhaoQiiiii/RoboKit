@@ -12,7 +12,7 @@ ROBOKIT_TMP="$(mktemp -d)"
 PIDS=()
 
 usage() {
-    echo "用法: <gsplat <ply> [renderer 参数...]|lidar <pcd>|both <ply> <pcd>|rerun>" >&2
+    echo "用法: <gsplat <ply> [renderer 参数...]|lidar <pcd>|both <ply> <pcd>|sensorsim <scene> <sensor-config>|rerun>" >&2
 }
 
 # 同一容器内的每个子进程各占一个进程组，退出时按组发信号。
@@ -103,7 +103,7 @@ start_gsplat() {
         --odom-topic "$odom_topic"
 }
 
-# ----------------------------------------------------------------- LidarRender
+# -------------------------------------------------------------- Legacy LiDAR
 
 prepare_lidar_ports() {
     if [ -z "${LIDAR_POSE_PORT:-}" ] || [ -z "${LIDAR_CLOUD_PORT:-}" ]; then
@@ -126,32 +126,32 @@ start_lidar() {
     local local_topic="${LIDAR_LOCAL_TOPIC:-/super/sim/cloud_registered}"
     local global_topic="${LIDAR_GLOBAL_TOPIC:-/super/sim/global_pc}"
     local frame_id="${LIDAR_FRAME_ID:-world}"
-    local config="${LIDAR_CONFIG:-/opt/lidar-render/config/params.yaml}"
+    local config="${LIDAR_CONFIG:-/opt/robokit/config/sensorsim.yaml}"
+    if [ -z "${LIDAR_CONFIG:-}" ] && [ ! -f "$config" ] && \
+       [ -f /opt/lidar-render/config/params.yaml ]; then
+        config=/opt/lidar-render/config/params.yaml
+    fi
 
     # PLY 点云先转成 binary PCD；renderer 和 bridge 都只读 PCD。
     if [ "$(head -c 3 "$pcd" 2>/dev/null)" = "ply" ]; then
         local converted="$ROBOKIT_TMP/lidar_render_scene.pcd"
-        echo "[LidarRender] 转换 PLY -> PCD: $pcd"
+        echo "[legacy LiDAR] 转换 PLY -> PCD: $pcd"
         /usr/bin/python3 -u /opt/lidar-render/runtime/ply_to_pcd.py "$pcd" "$converted"
         pcd="$converted"
     fi
 
-    local render_cmd=()
-    if [ "${LIDAR_USE_XVFB:-0}" = "1" ]; then
-        render_cmd=(xvfb-run -a)
-    elif [ -z "${DISPLAY:-}" ]; then
-        echo "错误: 未设置 DISPLAY；LidarRender 需要 X11（或设置 LIDAR_USE_XVFB=1）" >&2
-        exit 2
-    fi
-
-    start_tool lidar_render.log "${render_cmd[@]}" \
+    # Independent CPU/CUDA backends need no DISPLAY or Xvfb; LIDAR_USE_XVFB
+    # remains accepted for compatibility and is ignored.
+    start_tool lidar_render.log \
         /opt/lidar-render/bin/lidar_render_tcp \
         --pcd_file "$pcd" \
         --config_file "$config" \
         --host "$host" \
         --pose_port "$pose_port" \
         --cloud_port "$cloud_port" \
-        --frame_id "$frame_id"
+        --frame_id "$frame_id" \
+        --backend "${LIDAR_BACKEND:-auto}" \
+        --cuda-device "${LIDAR_CUDA_DEVICE:-0}"
 
     start_tool lidar_render.log \
         bash -c 'set +u; source /opt/ros/noetic/setup.bash; set -u; exec "$@"' _ \
@@ -288,11 +288,131 @@ start_rerun() {
         done' _ "${tee_args[@]}"
 }
 
+# ------------------------------------------------------------------ SensorSim
+
+sensorsim_mode() {
+    /usr/bin/python3 - "$1" <<'PY'
+import sys
+import yaml
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    data = yaml.safe_load(handle)
+print((data or {}).get("mode", ""))
+PY
+}
+
+prepare_sensorsim_ports() {
+    local mode="$1"
+    local need_cloud=0 need_depth=0
+    [ "$mode" != "depth" ] && need_cloud=1
+    [ "$mode" != "lidar" ] && need_depth=1
+
+    if [ -n "${SENSOR_POSE_PORT:-}${SENSOR_CLOUD_PORT:-}${SENSOR_DEPTH_PORT:-}" ]; then
+        [ -n "${SENSOR_POSE_PORT:-}" ] \
+            || { echo "错误: 缺少 SENSOR_POSE_PORT" >&2; exit 2; }
+        if [ "$need_cloud" -eq 1 ]; then
+            [ -n "${SENSOR_CLOUD_PORT:-}" ] \
+                || { echo "错误: 缺少 SENSOR_CLOUD_PORT" >&2; exit 2; }
+        fi
+        if [ "$need_depth" -eq 1 ]; then
+            [ -n "${SENSOR_DEPTH_PORT:-}" ] \
+                || { echo "错误: 缺少 SENSOR_DEPTH_PORT" >&2; exit 2; }
+        fi
+        echo "[ports] sensorsim mode=$mode pose=$SENSOR_POSE_PORT cloud=${SENSOR_CLOUD_PORT:-<off>} depth=${SENSOR_DEPTH_PORT:-<off>} (explicit)"
+        return 0
+    fi
+
+    # shellcheck source=/dev/null
+    source /opt/robokit/scripts/lib/port_alloc.sh
+    case "$mode" in
+        both)
+            robokit_reserve_auto 19100 3 \
+                || { echo "错误: 19100 附近没有可用的 SensorSim 端口" >&2; exit 2; }
+            SENSOR_POSE_PORT="${ROBOKIT_PORTS[0]}"
+            SENSOR_CLOUD_PORT="${ROBOKIT_PORTS[1]}"
+            SENSOR_DEPTH_PORT="${ROBOKIT_PORTS[2]}"
+            ;;
+        lidar)
+            robokit_reserve_auto 19100 2 \
+                || { echo "错误: 19100 附近没有可用的 SensorSim 端口" >&2; exit 2; }
+            SENSOR_POSE_PORT="${ROBOKIT_PORTS[0]}"
+            SENSOR_CLOUD_PORT="${ROBOKIT_PORTS[1]}"
+            ;;
+        depth)
+            local offset reserved=0
+            for ((offset = 0; offset < ROBOKIT_PORT_SEARCH_LIMIT; offset++)); do
+                if robokit_reserve_ports $((19100 + offset)) $((19102 + offset)); then
+                    reserved=1
+                    break
+                fi
+            done
+            [ "$reserved" -eq 1 ] \
+                || { echo "错误: 19100/19102 附近没有可用的 SensorSim 端口" >&2; exit 2; }
+            SENSOR_POSE_PORT="${ROBOKIT_PORTS[0]}"
+            SENSOR_DEPTH_PORT="${ROBOKIT_PORTS[1]}"
+            ;;
+        *)
+            echo "错误: 未知 sensorsim mode: $mode" >&2
+            exit 2
+            ;;
+    esac
+    export SENSOR_POSE_PORT
+    [ -n "${SENSOR_CLOUD_PORT:-}" ] && export SENSOR_CLOUD_PORT
+    [ -n "${SENSOR_DEPTH_PORT:-}" ] && export SENSOR_DEPTH_PORT
+    echo "[ports] sensorsim mode=$mode pose=$SENSOR_POSE_PORT cloud=${SENSOR_CLOUD_PORT:-<off>} depth=${SENSOR_DEPTH_PORT:-<off>}"
+}
+
+start_sensorsim() {
+    local pcd="$1"
+    local config="$2"
+    local host="${SENSOR_HOST:-127.0.0.1}"
+    local pose_port="${SENSOR_POSE_PORT:-19100}"
+    local cloud_port="${SENSOR_CLOUD_PORT:-19101}"
+    local depth_port="${SENSOR_DEPTH_PORT:-19102}"
+    local odom_topic="${SENSOR_ODOM_TOPIC:-/super/sim/lidar_slam/odom}"
+    local local_topic="${SENSOR_LOCAL_TOPIC:-/super/sim/cloud_registered}"
+    local global_topic="${SENSOR_GLOBAL_TOPIC:-/super/sim/global_pc}"
+    local depth_topic="${SENSOR_DEPTH_TOPIC:-/sensor_sim/depth/image_raw}"
+    local camera_info_topic="${SENSOR_CAMERA_INFO_TOPIC:-/sensor_sim/depth/camera_info}"
+    # Independent CPU/CUDA backends need no DISPLAY or Xvfb; SENSOR_USE_XVFB
+    # remains accepted for compatibility and is ignored.
+    echo "[sensorsim] config: $config"
+    start_tool sensorsim_render.log \
+        /opt/sensor-sim/bin/sensor_sim_tcp \
+        --pcd_file "$pcd" \
+        --config_file "$config" \
+        --host "$host" \
+        --pose_port "$pose_port" \
+        --cloud_port "$cloud_port" \
+        --depth_port "$depth_port" \
+        --backend "${SENSOR_BACKEND:-auto}" \
+        --cuda-device "${SENSOR_CUDA_DEVICE:-0}"
+
+    start_tool sensorsim_bridge.log \
+        bash -c 'set +u; source /opt/ros/noetic/setup.bash; set -u; \
+                 export PYTHONPATH=/opt/sensor-sim/runtime:${PYTHONPATH}; exec "$@"' _ \
+        /usr/bin/python3 -u /opt/sensor-sim/runtime/sensor_ros_bridge.py \
+        --host "$host" \
+        --pose-port "$pose_port" \
+        --cloud-port "$cloud_port" \
+        --depth-port "$depth_port" \
+        --config_file "$config" \
+        --odom-topic "$odom_topic" \
+        --local-cloud-topic "$local_topic" \
+        --global-cloud-topic "$global_topic" \
+        --depth-image-topic "$depth_topic" \
+        --camera-info-topic "$camera_info_topic" \
+        --pcd-file "$pcd"
+}
+
 # -------------------------------------------------------------------- dispatch
 
 tool="${1:-}"
 PLY_FILE=""
 PCD_FILE=""
+SENSOR_CONFIG=""
+SENSORSIM=0
+LEGACY_LIDAR=0
 GSPLAT_EXTRA=()
 case "$tool" in
     gsplat)
@@ -309,6 +429,7 @@ case "$tool" in
         [ -n "$PCD_FILE" ] || { usage; exit 2; }
         [ -f "$PCD_FILE" ] || { echo "错误: 场景文件不存在: $PCD_FILE" >&2; exit 2; }
         [ "$#" -le 1 ] || { usage; exit 2; }
+        LEGACY_LIDAR=1
         ;;
     both)
         shift
@@ -320,6 +441,27 @@ case "$tool" in
         fi
         [ -f "$PLY_FILE" ] || { echo "错误: PLY 文件不存在: $PLY_FILE" >&2; exit 2; }
         [ -f "$PCD_FILE" ] || { echo "错误: PCD 文件不存在: $PCD_FILE" >&2; exit 2; }
+        LEGACY_LIDAR=1
+        ;;
+    sensorsim)
+        shift
+        PCD_FILE="${1:-}"
+        SENSOR_CONFIG="${2:-}"
+        if [ -z "$PCD_FILE" ] || [ -z "$SENSOR_CONFIG" ]; then
+            usage
+            exit 2
+        fi
+        [ -f "$PCD_FILE" ] || { echo "错误: 场景文件不存在: $PCD_FILE" >&2; exit 2; }
+        [ -f "$SENSOR_CONFIG" ] || { echo "错误: 传感器配置不存在: $SENSOR_CONFIG" >&2; exit 2; }
+        [ "$#" -le 2 ] || { usage; exit 2; }
+        SENSORSIM=1
+        if [ -n "${SENSORSIM_PLY_FILE:-}" ]; then
+            PLY_FILE="$SENSORSIM_PLY_FILE"
+            [ -f "$PLY_FILE" ] || { echo "错误: PLY 文件不存在: $PLY_FILE" >&2; exit 2; }
+        fi
+        if [ "${SENSORSIM_WITH_LEGACY_LIDAR:-0}" = "1" ]; then
+            LEGACY_LIDAR=1
+        fi
         ;;
     rerun)
         shift
@@ -349,8 +491,14 @@ fi
 if [ -n "$PLY_FILE" ]; then
     prepare_gsplat_ports
 fi
-if [ -n "$PCD_FILE" ]; then
+if [ "$LEGACY_LIDAR" -eq 1 ]; then
     prepare_lidar_ports
+fi
+if [ "$SENSORSIM" -eq 1 ]; then
+    SENSOR_MODE="$(sensorsim_mode "$SENSOR_CONFIG")"
+    [ -n "$SENSOR_MODE" ] \
+        || { echo "错误: 无法读取 sensorsim mode: $SENSOR_CONFIG" >&2; exit 2; }
+    prepare_sensorsim_ports "$SENSOR_MODE"
 fi
 
 if [ "$start_rerun" -eq 1 ]; then
@@ -359,8 +507,11 @@ fi
 if [ -n "$PLY_FILE" ]; then
     start_gsplat "$PLY_FILE" "${GSPLAT_EXTRA[@]}"
 fi
-if [ -n "$PCD_FILE" ]; then
+if [ "$LEGACY_LIDAR" -eq 1 ]; then
     start_lidar "$PCD_FILE"
+fi
+if [ "$SENSORSIM" -eq 1 ]; then
+    start_sensorsim "$PCD_FILE" "$SENSOR_CONFIG"
 fi
 
 # 任一工具退出即停止其余工具，并把它（或信号）的退出状态传回。

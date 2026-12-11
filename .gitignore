@@ -7,13 +7,17 @@ node_modules/
 # ==================== 传感器工具构建 / 测试产物 ====================
 # C++ CMake / CTest
 /tools/*/build/
+/tools/SensorSim/build-*/
 Testing/
 __pycache__/
 *.py[cod]
-# LidarRender 测试生成的点云
-/tools/LidarRender/tests/data/
+# SensorSim 测试生成的场景数据（手写 fixtures 仍保留在版本库）
+/tools/SensorSim/tests/data/depth_scenes/
+/tools/SensorSim/tests/data/small_map.pcd
 
 # ==================== 运行时数据 ====================
+# 从 configs/robokit.yaml 生成的镜像默认工具配置
+/docker/generated-configs/
 logs/
 *.log
 /bbox_result.json

@@ -27,8 +27,10 @@ bash scripts/run.sh --rerun-config /path/to/bridge.yaml
 ```
 
 `--config` 接受内置名称（`example` / `example.yaml`）或宿主任意路径；宿主文件会被挂载到
-容器 `/opt/rerun-bridge/config/_user.yaml`。`tools/RerunBridge/config/example.yaml`
-是一份可直接复制的模板；ZeroAgent 的两个 profile 在仓库根 `configs/rerun/`。
+容器 `/opt/rerun-bridge/config/_user.yaml`。默认模板来自仓库根
+`configs/base.yaml` 的 `rerun.params`，镜像内同时安装为 `example.yaml` 与
+`rerun.yaml`；ZeroAgent 的两个 profile 在仓库根
+`configs/rerun/`。
 
 ## 配置 schema
 
@@ -149,7 +151,7 @@ bash scripts/run.sh --rerun-config /path/to/bridge.yaml
 ```
 
 `scripts/runtime/run_rerun_bridge.sh` 支持 `--name`、`--log-dir`、`-d`；`run.sh` 还可以
-同时启动 GsplatRender / LidarRender / 3D Toolbox。
+同时启动 GsplatRender / SensorSim / 3D Toolbox。
 
 ### 直接 docker run
 
