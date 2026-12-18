@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -20,11 +21,12 @@ namespace sensorsim {
 class CloudLoader {
 public:
     static void load(const std::string &path,
-                     pcl::PointCloud<pcl::PointXYZI> &cloud) {
+                     pcl::PointCloud<pcl::PointXYZI> &cloud,
+                     bool allow_gaussian = false) {
         cloud.clear();
         const Format format = detect_format(path);
         if (format == Format::Ply) {
-            reject_gaussian_ply(path);
+            reject_gaussian_ply(path, allow_gaussian);
             const int status =
                 pcl::io::loadPLYFile<pcl::PointXYZI>(path, cloud);
             if (status != 0) {
@@ -93,7 +95,8 @@ private:
         return Format::Unknown;
     }
 
-    static void reject_gaussian_ply(const std::string &path) {
+    static void reject_gaussian_ply(const std::string &path,
+                                     bool allow_gaussian) {
         std::ifstream input(path);
         if (!input) {
             throw std::runtime_error("无法读取 PLY 场景: " + path);
@@ -134,6 +137,12 @@ private:
                 name.rfind("f_rest_", 0) == 0 ||
                 name.rfind("scale_", 0) == 0 ||
                 name.rfind("rot_", 0) == 0 || name == "opacity") {
+                if (allow_gaussian) {
+                    std::cerr << "警告: PLY 场景包含 Gaussian Splatting "
+                                 "属性，按顶点位置读取: "
+                              << path << "\n";
+                    return;
+                }
                 throw std::runtime_error(
                     "PLY 场景包含 Gaussian Splatting 属性，请提供点云 PLY: " +
                     path);

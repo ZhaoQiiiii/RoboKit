@@ -194,7 +194,8 @@ class LidarBridge:
         with self.global_lock:
             if self.global_cloud is None and not self.global_load_attempted:
                 self.global_load_attempted = True
-                self.global_cloud = load_global_cloud_or_none(self.pcd_file)
+                self.global_cloud = load_global_cloud_or_none(
+                    self.pcd_file, allow_gaussian=True)
                 if self.global_cloud is None:
                     rospy.logwarn("全局 PCD/PLY 不可用，禁用全局点云: %s", self.pcd_file)
                     return

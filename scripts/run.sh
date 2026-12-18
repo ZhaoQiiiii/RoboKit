@@ -1,21 +1,24 @@
 #!/bin/bash
 # RoboKit launcher: reads one YAML config, asks each runtime launcher for its
-# docker arguments, and starts ONE robokit:latest container.
+# docker arguments, and starts ONE robokit:agent container. The 3D Toolbox
+# stays on the host and is started separately.
 #
 # Usage:
-#   bash scripts/run.sh --config FILE [--overlay FILE]... [--resolved-out DIR]
+#   bash scripts/run.sh [--config FILE] [--overlay FILE]... [--resolved-out DIR]
 #
+# 省略 --config 时使用 configs/base.yaml（模板，场景路径需由覆盖层提供）。
 # 配置字段见 configs/base.yaml。相对路径按配置文件所在目录解析。
 # tools 缺省为 [gsplat, lidar]；容器名取自 name（默认 robokit）。
 #
 # 环境变量:
-#   IMAGE          镜像名，默认 robokit:latest
+#   IMAGE          镜像名，默认 robokit:agent
 #   ROS_MASTER_URI 设置时透传给容器
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE="${IMAGE:-robokit:latest}"
+IMAGE="${IMAGE:-robokit:agent}"
+TOOLBOX_PID=""
 
 source "$ROOT/scripts/runtime/run_common.sh"
 source "$ROOT/scripts/runtime/run_gsplat.sh"
@@ -24,15 +27,16 @@ source "$ROOT/scripts/runtime/run_sensorsim.sh"
 
 usage() {
     cat >&2 <<'EOF'
-用法: bash scripts/run.sh --config FILE [--overlay FILE]... [--resolved-out DIR]
+用法: bash scripts/run.sh [--config FILE] [--overlay FILE]... [--resolved-out DIR]
 
-  --config FILE      完整配置，或 extends: base.yaml 的覆盖文件
+  --config FILE      完整配置，或 extends: base.yaml 的覆盖文件；缺省 configs/base.yaml
   --overlay FILE     额外叠加配置，可重复；按出现顺序合并
   --resolved-out DIR 写入合并后的 run_config.resolved.json 与 sources.json
 
 配置字段:
   name               容器名，默认 robokit
   detach             是否后台运行，默认 false
+  toolbox            是否在宿主机同时启动 3D Toolbox，默认 false
   tools              要启动的工具：[gsplat, lidar, sensorsim]，默认 [gsplat, lidar]
   log_dir            宿主日志目录（可选）
   gsplat.ply         PLY 场景（启用 gsplat 时必填）
@@ -81,7 +85,9 @@ main() {
         esac
     done
 
-    [ -n "$config_file" ] || { usage; exit 2; }
+    if [ -z "$config_file" ]; then
+        config_file="$ROOT/configs/base.yaml"
+    fi
     [ -f "$config_file" ] || { echo "错误: 配置文件不存在: $config_file" >&2; exit 2; }
 
     local config_out
@@ -93,6 +99,7 @@ main() {
 
     NAME="$CFG_NAME"
     local detach="$CFG_DETACH"
+    local toolbox="$CFG_TOOLBOX"
     LOG_DIR="$CFG_LOG_DIR"
 
     local run_gs=0 run_lidar=0 run_sensorsim=0 tool
@@ -128,6 +135,20 @@ main() {
     local lidar_odom="${CFG_LIDAR_ODOM_TOPIC:-/super/sim/lidar_slam/odom}"
     local lidar_local="${CFG_LIDAR_LOCAL_TOPIC:-/super/sim/cloud_registered}"
     local lidar_global="${CFG_LIDAR_GLOBAL_TOPIC:-/super/sim/global_pc}"
+
+    local -a toolbox_args=()
+    if [ -n "$LOG_DIR" ]; then
+        toolbox_args+=(--log-dir "$LOG_DIR")
+    fi
+
+    # 3D Toolbox 在宿主机运行；只有渲染器需要容器。
+    if [ "$run_gs" -eq 0 ] && [ "$run_lidar" -eq 0 ] && \
+       [ "$run_sensorsim" -eq 0 ]; then
+        if [ "$detach" -eq 1 ]; then
+            exec bash "$ROOT/scripts/runtime/run_3d_toolbox.sh" "${toolbox_args[@]}" -d
+        fi
+        exec bash "$ROOT/scripts/runtime/run_3d_toolbox.sh" "${toolbox_args[@]}"
+    fi
 
     command -v docker >/dev/null 2>&1 || die "没有可用的 docker"
     docker info >/dev/null 2>&1 || die "docker daemon 不可用"
@@ -239,6 +260,8 @@ main() {
         args+=("${CFG_GS_EXTRA_ARGS[@]}")
     elif [ "$run_lidar" -eq 1 ]; then
         args+=(lidar /data/scene.pcd)
+    else
+        die "没有可启动的容器工具"
     fi
 
     FALLBACK_DOCKER_ARGS=(--rm "${COMMON_ARGS[@]}" "${LOG_ARGS[@]}"
@@ -251,6 +274,11 @@ main() {
         fi
         run_docker_with_fallback "$allow_retry" -d "${args[@]}"
         robokit_hold_reservations "$NAME"
+        # 容器起来后再启动宿主 Toolbox；容器启动失败时不会留下孤儿进程。
+        if [ "$toolbox" -eq 1 ]; then
+            bash "$ROOT/scripts/runtime/run_3d_toolbox.sh" "${toolbox_args[@]}" -d \
+                || echo "警告: 3D Toolbox 启动失败" >&2
+        fi
         echo "RoboKit 容器: $NAME"
         echo "查看日志: docker logs -f $NAME"
         echo "停止: docker stop $NAME"
@@ -260,10 +288,18 @@ main() {
     cleanup() {
         local status=$?
         trap - EXIT TERM INT
+        if [ -n "${TOOLBOX_PID:-}" ]; then
+            kill -TERM "$TOOLBOX_PID" 2>/dev/null || true
+        fi
         wait 2>/dev/null || true
         exit "$status"
     }
     trap cleanup EXIT TERM INT
+
+    if [ "$toolbox" -eq 1 ]; then
+        bash "$ROOT/scripts/runtime/run_3d_toolbox.sh" "${toolbox_args[@]}" &
+        TOOLBOX_PID=$!
+    fi
 
     run_docker_with_fallback "$allow_retry" "${args[@]}"
 }

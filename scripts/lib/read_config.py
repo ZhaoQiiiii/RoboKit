@@ -266,8 +266,8 @@ def run():
     unknown = [t for t in tools if t not in ALLOWED_TOOLS]
     if unknown:
         fail("未知工具: %s（可选: %s）" % (", ".join(unknown), ", ".join(ALLOWED_TOOLS)))
-    if not tools:
-        fail("tools 为空，没有可启动的工具")
+    if not tools and not flag(run_data.get("toolbox"), "toolbox"):
+        fail("tools 为空且 toolbox 未开启，没有可启动的工具")
 
     container = section(data, "container")
     gsplat = section(data, "gsplat")
@@ -315,7 +315,7 @@ def run():
                  "会重复发布 /super/sim/cloud_registered" % sm_mode)
 
     image = (text(container.get("image"), "container.image")
-             or os.environ.get("IMAGE") or "robokit:latest")
+             or os.environ.get("IMAGE") or "robokit:agent")
     emit("IMAGE", image)
     emit_optional("ROBOKIT_GPUS", container.get("gpus"), "container.gpus")
     emit_optional("ROBOKIT_NETWORK", container.get("network"),
@@ -350,6 +350,8 @@ def run():
 
     emit("CFG_NAME", text(run_data.get("name"), "name") or "robokit")
     emit("CFG_DETACH", "1" if flag(run_data.get("detach"), "detach") else "0")
+    emit("CFG_TOOLBOX",
+         "1" if flag(run_data.get("toolbox"), "toolbox") else "0")
     emit_list("CFG_TOOLS", tools)
     emit("CFG_LOG_DIR", log_dir)
 

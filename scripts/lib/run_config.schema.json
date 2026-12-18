@@ -9,6 +9,7 @@
     "profile": {"const": "robokit"},
     "name": {"type": "string"},
     "detach": {"type": "boolean"},
+    "toolbox": {"type": "boolean"},
     "tools": {"$ref": "#/$defs/tools"},
     "log_dir": {"type": "string"},
     "run": {
@@ -17,6 +18,7 @@
       "properties": {
         "name": {"type": "string"},
         "detach": {"type": "boolean"},
+        "toolbox": {"type": "boolean"},
         "tools": {"$ref": "#/$defs/tools"},
         "log_dir": {"type": "string"}
       }

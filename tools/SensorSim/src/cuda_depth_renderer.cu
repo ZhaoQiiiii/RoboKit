@@ -28,12 +28,6 @@ struct DepthParams {
     double point_radius_m = 0.0;
 };
 
-// Kernel parameters are copied to device constant memory by the runtime.
-// Passing the view matrix by value keeps host stack pointers out of kernels.
-struct ViewMatrix {
-    double values[12];
-};
-
 struct DepthState {
     int device = 0;
     DepthParams params;
@@ -52,7 +46,7 @@ __global__ void fill_depth_kernel(float *depth, size_t count) {
 }
 
 __global__ void project_depth_kernel(const float *scene, int point_count,
-                                     ViewMatrix view, DepthParams params,
+                                     const double *view, DepthParams params,
                                      float *depth) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= point_count) {
@@ -62,15 +56,9 @@ __global__ void project_depth_kernel(const float *scene, int point_count,
     const double x = point[0];
     const double y = point[1];
     const double z = point[2];
-    const double ox =
-        view.values[0] * x + view.values[1] * y + view.values[2] * z +
-        view.values[3];
-    const double oy =
-        view.values[4] * x + view.values[5] * y + view.values[6] * z +
-        view.values[7];
-    const double oz =
-        view.values[8] * x + view.values[9] * y + view.values[10] * z +
-        view.values[11];
+    const double ox = view[0] * x + view[1] * y + view[2] * z + view[3];
+    const double oy = view[4] * x + view[5] * y + view[6] * z + view[7];
+    const double oz = view[8] * x + view[9] * y + view[10] * z + view[11];
     if (!(oz >= params.near_m && oz <= params.far_m)) {
         return;
     }
@@ -227,10 +215,6 @@ extern "C" int sensorsim_cuda_depth_render(void *opaque, const double *view,
     const int threads = 256;
     const int fill_blocks = static_cast<int>(
         (state->pixel_count + static_cast<size_t>(threads) - 1) / threads);
-    ViewMatrix view_matrix{};
-    for (int index = 0; index < 12; ++index) {
-        view_matrix.values[index] = view[index];
-    }
     fill_depth_kernel<<<fill_blocks, threads>>>(state->d_depth,
                                                 state->pixel_count);
     cudaError_t status = cudaGetLastError();
@@ -238,7 +222,7 @@ extern "C" int sensorsim_cuda_depth_render(void *opaque, const double *view,
         const int point_count = static_cast<int>(state->scene->point_count);
         const int point_blocks = (point_count + threads - 1) / threads;
         project_depth_kernel<<<point_blocks, threads>>>(
-            state->scene->d_scene, point_count, view_matrix, state->params,
+            state->scene->d_scene, point_count, view, state->params,
             state->d_depth);
         status = cudaGetLastError();
     }

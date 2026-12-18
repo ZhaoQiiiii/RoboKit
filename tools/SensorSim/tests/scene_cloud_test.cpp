@@ -85,6 +85,17 @@ bool test_rejects_gaussian_ply() {
     return false;
 }
 
+bool test_allows_gaussian_ply_when_requested() {
+    pcl::PointCloud<pcl::PointXYZI> cloud;
+    sensorsim::CloudLoader::load(
+        data_path("scene_cloud_gaussian.ply"), cloud, true);
+    CHECK(cloud.size() == 1);
+    CHECK(std::abs(cloud[0].x - 1.0f) < 1e-6);
+    CHECK(std::abs(cloud[0].y - 2.0f) < 1e-6);
+    CHECK(std::abs(cloud[0].z - 3.0f) < 1e-6);
+    return true;
+}
+
 bool test_rejects_unknown_format() {
     CHECK(load_fails("scene_cloud.txt"));
     return true;
@@ -155,6 +166,7 @@ int main() {
                     test_loads_ply_without_intensity() &&
                     test_ply_content_with_pcd_extension() &&
                     test_rejects_gaussian_ply() &&
+                    test_allows_gaussian_ply_when_requested() &&
                     test_rejects_unknown_format() &&
                     test_missing_file_throws() &&
                     test_render_scene_pcd_ply_equivalence() &&

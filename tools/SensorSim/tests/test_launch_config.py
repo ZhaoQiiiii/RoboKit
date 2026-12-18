@@ -335,6 +335,20 @@ class LaunchConfigTest(unittest.TestCase):
         self.assertEqual(text.count("-v %s:/data/scene.pcd:ro" % self.scene), 1)
         self.assertIn("sensorsim /data/scene.pcd", text)
 
+    def test_occupied_19084_does_not_matter(self):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 19084))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+        config = self.main_config(["sensorsim"], sensorsim_mode="both")
+        dispatch = self.run_dispatcher(config)
+        self.assertEqual(dispatch.returncode, 0, dispatch.stderr)
+        text = self.docker_text()
+        self.assertIn("SENSOR_POSE_PORT=19100", text)
+        self.assertIn("SENSOR_CLOUD_PORT=19101", text)
+        self.assertIn("SENSOR_DEPTH_PORT=19102", text)
+
     def test_auto_shift_when_default_occupied(self):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

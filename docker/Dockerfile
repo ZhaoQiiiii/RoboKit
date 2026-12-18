@@ -10,6 +10,9 @@ ARG UBUNTU_MIRROR=mirrors.tuna.tsinghua.edu.cn
 ARG TORCH_CUDA_ARCH_LIST="7.0;7.5;8.0;8.6;8.9;9.0;10.0;12.0+PTX"
 ARG MAX_JOBS=8
 
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+ARG PYTORCH_INDEX_URL=https://mirror.sjtu.edu.cn/pytorch-wheels/cu128
+
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1
 
@@ -41,15 +44,18 @@ ENV CUDA_HOME=/usr/local/cuda \
 # renderer 运行时只需要 torch/gsplat + 数值/IO 依赖。
 # 显式锁定 +cu128 本地版本，避免 uv 从 PyPI 解析到默认 CUDA 构建。
 RUN uv pip install --python /opt/gsplat-venv/bin/python --no-cache \
+      --index-url "$PIP_INDEX_URL" \
       pip \
       setuptools \
       wheel \
       ninja \
       packaging && \
     uv pip install --python /opt/gsplat-venv/bin/python --no-cache \
-      --extra-index-url https://download.pytorch.org/whl/cu128 \
+      --index-url "$PIP_INDEX_URL" \
+      --extra-index-url "$PYTORCH_INDEX_URL" \
       torch==2.7.0+cu128 && \
     uv pip install --python /opt/gsplat-venv/bin/python --no-cache \
+      --index-url "$PIP_INDEX_URL" \
       jaxtyping \
       rich \
       plyfile \
@@ -57,6 +63,7 @@ RUN uv pip install --python /opt/gsplat-venv/bin/python --no-cache \
       numpy==1.26.4 \
       PyYAML && \
     uv pip install --python /opt/gsplat-venv/bin/python --no-cache \
+      --index-url "$PIP_INDEX_URL" \
       --no-binary gsplat \
       --no-build-isolation \
       gsplat==1.5.3
@@ -73,6 +80,7 @@ assert int(numpy_version.split('.')[0]) < 2, numpy_version; \
 import gsplat, scipy, plyfile, yaml, numpy; \
 print('renderer deps ok:', torch_version, 'numpy', numpy_version)"
 
+
 # =====================================================================
 # Stage 2: sensor builder —— CUDA 12.8.1 devel + CMake >= 3.24
 # =====================================================================
@@ -82,6 +90,8 @@ ARG HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy
 ARG UBUNTU_MIRROR=mirrors.tuna.tsinghua.edu.cn
 ARG SENSOR_SIM_ENABLE_CUDA=ON
 ARG SENSOR_SIM_CUDA_ARCHITECTURES="75-real;80-real;86-real;89-real;90"
+# 默认走国内镜像，pypi.org 在部分网络下不可达。
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -96,7 +106,7 @@ RUN sed -i "s|archive.ubuntu.com|${UBUNTU_MIRROR}|g; s|security.ubuntu.com|${UBU
       libpcl-dev \
       libyaml-cpp-dev \
       libjsoncpp-dev && \
-    pip3 install --no-cache-dir "cmake==3.28.3" && \
+    pip3 install --no-cache-dir --index-url "$PIP_INDEX_URL" "cmake==3.28.3" && \
     cmake --version && \
     rm -rf /var/lib/apt/lists/*
 
@@ -183,7 +193,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # =====================================================================
-# Stage 4: robokit:latest
+# Stage 4: robokit:agent
 # =====================================================================
 FROM robokit-runtime-base AS robokit
 

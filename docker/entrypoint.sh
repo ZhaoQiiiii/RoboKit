@@ -1,5 +1,5 @@
 #!/bin/bash
-# robokit:latest 统一入口：gsplat、lidar、both 或 sensorsim。
+# robokit:agent 统一入口：gsplat、lidar、both 或 sensorsim。
 #
 # 各工具原先分散在 tools/*/docker/entrypoint.sh 的进程编排都合并到这里；
 # 那三个文件保留为兼容转发（见各文件）。
@@ -131,19 +131,13 @@ start_lidar() {
         config=/opt/lidar-render/config/params.yaml
     fi
 
-    # PLY 点云先转成 binary PCD；renderer 和 bridge 都只读 PCD。
-    if [ "$(head -c 3 "$pcd" 2>/dev/null)" = "ply" ]; then
-        local converted="$ROBOKIT_TMP/lidar_render_scene.pcd"
-        echo "[legacy LiDAR] 转换 PLY -> PCD: $pcd"
-        /usr/bin/python3 -u /opt/lidar-render/runtime/ply_to_pcd.py "$pcd" "$converted"
-        pcd="$converted"
-    fi
-
+    # Renderer 与 bridge 直接读取 PCD 或 PLY；legacy 路径允许高斯 PLY。
     # Independent CPU/CUDA backends need no DISPLAY or Xvfb; LIDAR_USE_XVFB
     # remains accepted for compatibility and is ignored.
     start_tool lidar_render.log \
         /opt/lidar-render/bin/lidar_render_tcp \
         --pcd_file "$pcd" \
+        --allow-gaussian \
         --config_file "$config" \
         --host "$host" \
         --pose_port "$pose_port" \
@@ -257,6 +251,7 @@ start_sensorsim() {
     start_tool sensorsim_render.log \
         /opt/sensor-sim/bin/sensor_sim_tcp \
         --pcd_file "$pcd" \
+        --allow-gaussian \
         --config_file "$config" \
         --host "$host" \
         --pose_port "$pose_port" \

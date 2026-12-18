@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover - executed as a plain script
 
 PROFILE = "robokit"
 IDENTITY_KEYS = ("profile",)
-RUN_KEYS = ("name", "detach", "tools", "log_dir")
+RUN_KEYS = ("name", "detach", "toolbox", "tools", "log_dir")
 SECRET_KEY = re.compile(
     r"(^|[_-])(api[_-]?key|token|password|secret|credential)([_-]|$)",
     re.IGNORECASE,

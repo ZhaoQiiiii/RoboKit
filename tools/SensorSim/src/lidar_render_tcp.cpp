@@ -26,7 +26,8 @@ struct Options {
               << " --pcd_file PATH --config_file PATH"  // PATH: PCD/PLY
                  " [--host 127.0.0.1] [--pose_port 19082]"
                  " [--cloud_port 19083] [--frame_id world]"
-                 " [--backend auto|cuda|cpu] [--cuda-device ID]\n";
+                 " [--backend auto|cuda|cpu] [--cuda-device ID]"
+                 " [--allow-gaussian]\n";
     std::exit(2);
 }
 
@@ -47,6 +48,10 @@ Options parse_args(int argc, char **argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string flag = argv[index];
+        if (flag == "--allow-gaussian") {
+            options.server.allow_gaussian = true;
+            continue;
+        }
         if (index + 1 >= argc) {
             usage(argv[0]);
         }
