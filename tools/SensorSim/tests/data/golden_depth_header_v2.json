@@ -1,0 +1,1 @@
+{"version":2,"type":"depth","sensor_id":"depth_camera","frame_seq":7,"pose_seq":6,"stamp_sec":5,"stamp_nsec":4,"frame_id":"depth_optical","width":160,"height":96,"encoding":"32FC1","depth_kind":"z","unit":"m","fx":80,"fy":80,"cx":79.5,"cy":47.5,"near_m":0.1,"far_m":20,"step":640,"payload_bytes":61440}

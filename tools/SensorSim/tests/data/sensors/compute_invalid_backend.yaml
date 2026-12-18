@@ -1,0 +1,3 @@
+compute:
+  backend: gpu
+  device_id: 0

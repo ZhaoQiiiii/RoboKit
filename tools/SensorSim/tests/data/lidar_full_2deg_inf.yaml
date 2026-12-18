@@ -1,0 +1,15 @@
+# Flat legacy Marsim config: lidar_type 0 (UNDEFINED) keeps every pattern
+# cell active, which makes seam / equal-range / ordering rules observable.
+is_360lidar: true
+polar_resolution: 2.0
+downsample_res: 0.5
+vertical_fov: 105.0
+sensing_blind: 0.1
+sensing_horizon: 10.0
+sensing_rate: 10
+lidar_type: 0
+depth_image_en: false
+inf_point_en: true
+print_time_consumption: false
+pcd_name: ""
+pcd_path: ""

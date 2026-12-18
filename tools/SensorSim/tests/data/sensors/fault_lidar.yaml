@@ -1,0 +1,29 @@
+mode: lidar
+world_frame: world
+body_frame: base_link
+lidar:
+  rate_hz: 1.0
+  extrinsics:
+    translation_xyz:
+    - 0
+    - 0
+    - 0
+    rotation_xyzw:
+    - 0
+    - 0
+    - 0
+    - 1
+  marsim:
+    is_360lidar: true
+    polar_resolution: 2.0
+    downsample_res: 0.5
+    vertical_fov: 105.0
+    sensing_blind: 0.1
+    sensing_horizon: 10.0
+    sensing_rate: 1
+    lidar_type: 2
+    depth_image_en: false
+    inf_point_en: false
+    print_time_consumption: false
+    pcd_name: ''
+    pcd_path: ''

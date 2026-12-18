@@ -1,0 +1,24 @@
+mode: both
+world_frame: world
+body_frame: base_link
+lidar:
+  config: ../marsim_params.yaml
+  rate_hz: 10
+  extrinsics:
+    translation_xyz: [0, 0, 0]
+    rotation_xyzw: [0, 0, 0, 1]
+depth:
+  width: 160
+  height: 96
+  fx: 80
+  fy: 80
+  cx: 79.5
+  cy: 47.5
+  near_m: 0.1
+  far_m: 20
+  rate_hz: -30
+  point_radius_m: 0.1
+  frame_id: depth_optical
+  extrinsics:
+    translation_xyz: [0, 0, 0]
+    rotation_xyzw: [-0.5, 0.5, -0.5, 0.5]

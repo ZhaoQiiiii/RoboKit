@@ -81,7 +81,19 @@ BUILD_ARGS=()
 [ -n "${UBUNTU_MIRROR:-}" ] && BUILD_ARGS+=(--build-arg "UBUNTU_MIRROR=$UBUNTU_MIRROR")
 [ -n "${ROS_APT_MIRROR:-}" ] && BUILD_ARGS+=(--build-arg "ROS_APT_MIRROR=$ROS_APT_MIRROR")
 [ -n "${TORCH_CUDA_ARCH_LIST:-}" ] && BUILD_ARGS+=(--build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST")
+[ -n "${SENSOR_SIM_ENABLE_CUDA:-}" ] && BUILD_ARGS+=(--build-arg "SENSOR_SIM_ENABLE_CUDA=$SENSOR_SIM_ENABLE_CUDA")
+[ -n "${SENSOR_SIM_CUDA_ARCHITECTURES:-}" ] && BUILD_ARGS+=(--build-arg "SENSOR_SIM_CUDA_ARCHITECTURES=$SENSOR_SIM_CUDA_ARCHITECTURES")
 [ "$PULL" -eq 1 ] && BUILD_ARGS+=(--pull)
+
+python3 -c 'import yaml, jsonschema' 2>/dev/null \
+    || { echo "错误: 需要 python3-yaml 与 python3-jsonschema" >&2; exit 1; }
+
+GENERATED_CONFIGS="$ROOT/docker/generated-configs"
+rm -rf "$GENERATED_CONFIGS"
+mkdir -p "$GENERATED_CONFIGS"
+python3 "$ROOT/scripts/lib/render_default_configs.py" \
+    "$ROOT/configs/base.yaml" "$GENERATED_CONFIGS" \
+    || { echo "错误: 无法从 configs/base.yaml 生成默认工具配置" >&2; exit 1; }
 
 echo "镜像: $IMAGE"
 echo "上下文: $ROOT"

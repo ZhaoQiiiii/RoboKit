@@ -77,8 +77,10 @@ def frame_to_messages(header: Dict[str, Any],
     depth_image = np.frombuffer(payload[rgb_bytes:], dtype="<u2").reshape(height, width).copy()
     stamp = rospy.Time(int(header["stamp_sec"]), int(header["stamp_nsec"]))
     frame_id = header.get("frame_id", FRAME_ID)
+    pose_seq = int(header["pose_seq"])
 
     rgb_raw = Image()
+    rgb_raw.header.seq = pose_seq
     rgb_raw.header.stamp = stamp
     rgb_raw.header.frame_id = frame_id
     rgb_raw.height = height
@@ -89,6 +91,7 @@ def frame_to_messages(header: Dict[str, Any],
     rgb_raw.data = rgb_image.tobytes()
 
     depth_raw = Image()
+    depth_raw.header.seq = pose_seq
     depth_raw.header.stamp = stamp
     depth_raw.header.frame_id = frame_id
     depth_raw.height = height
@@ -101,12 +104,14 @@ def frame_to_messages(header: Dict[str, Any],
     # cv_bridge 的 JPEG 压缩需要 BGR 输入（与原实现一致）。
     bgr_image = np.ascontiguousarray(rgb_image[..., ::-1])
     rgb_compressed = CV_BRIDGE.cv2_to_compressed_imgmsg(bgr_image, dst_format="jpg")
+    rgb_compressed.header.seq = pose_seq
     rgb_compressed.header.stamp = stamp
     rgb_compressed.header.frame_id = frame_id
 
     depth_compressed = CV_BRIDGE.cv2_to_compressed_imgmsg(depth_image, dst_format="png")
     depth_compressed.data = struct.pack("<iff", 0, 0.0, 0.0) + depth_compressed.data
     depth_compressed.format = "16UC1; compressedDepth png"
+    depth_compressed.header.seq = pose_seq
     depth_compressed.header.stamp = stamp
     depth_compressed.header.frame_id = frame_id
 

@@ -194,12 +194,22 @@ fi
 
 DOCKER_ARGS+=(-v "$PLY_ABS:/data/scene.ply:ro")
 if [ -n "$PARAMS_ABS" ]; then
-    DOCKER_ARGS+=(-v "$PARAMS_ABS:/opt/gsplat-render/config/params.yaml:ro")
+    GSPLAT_CONFIG_ABS="$PARAMS_ABS"
+else
+    python3 "$ROBOKIT_REPO_ROOT/scripts/lib/render_default_configs.py" \
+        "$ROBOKIT_REPO_ROOT/configs/base.yaml" \
+        "$ROBOKIT_REPO_ROOT/logs/configs" --tool gsplat >/dev/null \
+        || { echo "错误: 无法从 configs/base.yaml 生成 gsplat 配置" >&2; exit 1; }
+    GSPLAT_CONFIG_ABS="$ROBOKIT_REPO_ROOT/logs/configs/gsplat.yaml"
 fi
+[ -f "$GSPLAT_CONFIG_ABS" ] || {
+    echo "错误: Gsplat 配置不存在: $GSPLAT_CONFIG_ABS" >&2
+    exit 1
+}
 # 代码、默认配置和 entrypoint 始终用宿主当前版本，镜像只提供依赖。
 DOCKER_ARGS+=(
+    -v "$GSPLAT_CONFIG_ABS:/opt/gsplat-render/config/params.yaml:ro"
     -v "$ROOT/runtime:/opt/gsplat-render/runtime:ro"
-    -v "$ROOT/config:/opt/gsplat-render/config:ro"
     -v "$ROBOKIT_REPO_ROOT/docker/entrypoint.sh:/opt/robokit/docker/entrypoint.sh:ro"
 )
 

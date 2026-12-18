@@ -1,0 +1,13 @@
+ply
+format ascii 1.0
+element vertex 1
+property float x
+property float y
+property float z
+property float f_dc_0
+property float f_dc_1
+property float opacity
+property float scale_0
+property float rot_0
+end_header
+1 2 3 0.1 0.2 0.9 0.01 1
