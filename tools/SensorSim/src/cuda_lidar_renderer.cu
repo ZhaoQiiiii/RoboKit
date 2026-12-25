@@ -29,6 +29,12 @@ struct LidarParams {
     double cover_dis = 0.0;
 };
 
+// Kernel parameters are copied to device constant memory by the runtime.
+// Passing the view matrices by value keeps host stack pointers out of kernels.
+struct ViewMatrix {
+    double values[12];
+};
+
 struct LidarState {
     int device = 0;
     LidarParams params;
@@ -53,7 +59,7 @@ __global__ void fill_keys_kernel(unsigned long long *keys, size_t count) {
 }
 
 __global__ void project_lidar_kernel(const float *scene, int point_count,
-                                     const double *view, LidarParams params,
+                                     ViewMatrix view, LidarParams params,
                                      unsigned long long *keys) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= point_count) {
@@ -63,9 +69,15 @@ __global__ void project_lidar_kernel(const float *scene, int point_count,
     const double x = point[0];
     const double y = point[1];
     const double z = point[2];
-    const double bx = view[0] * x + view[1] * y + view[2] * z + view[3];
-    const double by = view[4] * x + view[5] * y + view[6] * z + view[7];
-    const double bz = view[8] * x + view[9] * y + view[10] * z + view[11];
+    const double bx =
+        view.values[0] * x + view.values[1] * y + view.values[2] * z +
+        view.values[3];
+    const double by =
+        view.values[4] * x + view.values[5] * y + view.values[6] * z +
+        view.values[7];
+    const double bz =
+        view.values[8] * x + view.values[9] * y + view.values[10] * z +
+        view.values[11];
     const double depth = sqrt(bx * bx + by * by + bz * bz);
     const float depth_float = static_cast<float>(depth);
     if (!isfinite(depth_float) ||
@@ -137,7 +149,7 @@ __global__ void mark_flags_kernel(LidarParams params,
 __global__ void write_points_kernel(LidarParams params,
                                     const unsigned long long *keys,
                                     const int *flags, const int *offsets,
-                                    const double *world_view, float *out) {
+                                    ViewMatrix world_view, float *out) {
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     const int pixel_count = params.width * params.height;
     if (index >= pixel_count || flags[index] == 0) {
@@ -164,14 +176,14 @@ __global__ void write_points_kernel(LidarParams params,
     const double py = dy * distance;
     const double pz = dz * distance;
     const double wx =
-        world_view[0] * px + world_view[1] * py + world_view[2] * pz +
-        world_view[3];
+        world_view.values[0] * px + world_view.values[1] * py +
+        world_view.values[2] * pz + world_view.values[3];
     const double wy =
-        world_view[4] * px + world_view[5] * py + world_view[6] * pz +
-        world_view[7];
+        world_view.values[4] * px + world_view.values[5] * py +
+        world_view.values[6] * pz + world_view.values[7];
     const double wz =
-        world_view[8] * px + world_view[9] * py + world_view[10] * pz +
-        world_view[11];
+        world_view.values[8] * px + world_view.values[9] * py +
+        world_view.values[10] * pz + world_view.values[11];
     const int offset = offsets[index];
     out[static_cast<size_t>(offset) * 4 + 0] = static_cast<float>(wx);
     out[static_cast<size_t>(offset) * 4 + 1] = static_cast<float>(wy);
@@ -341,6 +353,12 @@ extern "C" int sensorsim_cuda_lidar_render(
     const int threads = 256;
     const int pixel_count = static_cast<int>(state->pixel_count);
     const int pixel_blocks = (pixel_count + threads - 1) / threads;
+    ViewMatrix body_view_matrix{};
+    ViewMatrix world_view_matrix{};
+    for (int index = 0; index < 12; ++index) {
+        body_view_matrix.values[index] = body_view[index];
+        world_view_matrix.values[index] = world_view[index];
+    }
 
     cudaError_t status = cudaMemcpy(state->d_pattern, pattern,
                                     state->pixel_count, cudaMemcpyHostToDevice);
@@ -355,8 +373,8 @@ extern "C" int sensorsim_cuda_lidar_render(
         const int point_count = static_cast<int>(state->scene->point_count);
         const int blocks = (point_count + threads - 1) / threads;
         project_lidar_kernel<<<blocks, threads>>>(
-            state->scene->d_scene, point_count, body_view, state->params,
-            state->d_keys);
+            state->scene->d_scene, point_count, body_view_matrix,
+            state->params, state->d_keys);
         status = cudaGetLastError();
     }
     if (status == cudaSuccess) {
@@ -376,7 +394,7 @@ extern "C" int sensorsim_cuda_lidar_render(
     if (status == cudaSuccess) {
         write_points_kernel<<<pixel_blocks, threads>>>(
             state->params, state->d_keys, state->d_flags, state->d_offsets,
-            world_view, state->d_out);
+            world_view_matrix, state->d_out);
         status = cudaGetLastError();
     }
     if (status == cudaSuccess) {
